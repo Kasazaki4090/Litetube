@@ -4,7 +4,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
@@ -92,6 +94,11 @@ class SignInActivity : com.hhst.youtubelite.ui.NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE),
+            SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE),
+        )
+        applySystemBarStyle()
         fixtures = ContentRepositories.fixtures(intent)
         if (fixtures) currentUrl = FIXTURE_URL
         val model = androidx.lifecycle.ViewModelProvider(this,
@@ -219,11 +226,14 @@ class SignInActivity : com.hhst.youtubelite.ui.NativeActivity() {
                     openBrowser(state.verificationUrl, toolbarColor)
                 },
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = AppStyle.Action),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppStyle.Action,
+                    contentColor = AppStyle.OnAction,
+                ),
                 modifier = Modifier.testTag("signin-open"),
             ) {
                 AppText(stringResource(R.string.ui_open_in_browser), size = 14, line = 20, weight = FontWeight.Medium,
-                    color = androidx.compose.ui.graphics.Color.White)
+                    color = AppStyle.OnAction)
             }
             Spacer(Modifier.height(24.dp))
             StepRow(2, stringResource(R.string.ui_enter_this_code))
@@ -263,11 +273,17 @@ class SignInActivity : com.hhst.youtubelite.ui.NativeActivity() {
     private fun openBrowser(url: String, toolbarColor: Int) {
         val pkg = customTabsPackage ?: resolveCustomTabsPackage()
         if (pkg != null) {
+            val colorScheme = when (com.hhst.youtubelite.ui.theme.AppAppearance.dark) {
+                true -> CustomTabsIntent.COLOR_SCHEME_DARK
+                false -> CustomTabsIntent.COLOR_SCHEME_LIGHT
+                null -> CustomTabsIntent.COLOR_SCHEME_SYSTEM
+            }
             val customTabsIntent = CustomTabsIntent.Builder(customTabsSession)
-                .setColorScheme(CustomTabsIntent.COLOR_SCHEME_SYSTEM)
+                .setColorScheme(colorScheme)
                 .setDefaultColorSchemeParams(
                     CustomTabColorSchemeParams.Builder()
                         .setToolbarColor(toolbarColor)
+                        .setNavigationBarColor(toolbarColor)
                         .build()
                 )
                 .setShowTitle(true)

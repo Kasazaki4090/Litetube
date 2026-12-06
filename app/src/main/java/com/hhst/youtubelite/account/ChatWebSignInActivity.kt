@@ -1,6 +1,9 @@
 package com.hhst.youtubelite.account
 
 import android.annotation.SuppressLint
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -10,9 +13,12 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.hhst.youtubelite.core.Constants
@@ -22,6 +28,7 @@ import com.hhst.youtubelite.core.WebViewTimerOwner
 import com.hhst.youtubelite.data.media.MediaSession
 import com.hhst.youtubelite.data.media.PreferencesAuthStore
 import com.hhst.youtubelite.data.media.requireValue
+import com.hhst.youtubelite.ui.theme.AppAppearance
 import com.hhst.youtubelite.watch.chat.ChatWebSessionStore
 import com.liskovsoft.youtubeapi.videoinfo.V2.WebSession
 import com.liskovsoft.youtubeapi.videoinfo.V2.loadActiveAccount
@@ -40,8 +47,11 @@ class ChatWebSignInActivity : ComponentActivity() {
     private var timerHandle: WebViewTimerHandle? = null
     private val native by lazy { MediaSession.snapshot() }
     private val expected by lazy { MediaSession.selectedAccount() }
+    private lateinit var root: LinearLayout
+    private lateinit var close: Button
     private lateinit var status: TextView
     private lateinit var verify: Button
+    private var appearanceListener: (() -> Unit)? = null
     private var checking = false
     private val forPost by lazy { intent.getBooleanExtra(EXTRA_POST_AUTHORIZATION, false) }
 
@@ -49,22 +59,36 @@ class ChatWebSignInActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!native.signedIn || expected == null) return finish()
-        val root = LinearLayout(this).apply {
+        val density = resources.displayMetrics.density
+        val buttonMarginH = (16 * density).toInt()
+        val buttonMarginV = (8 * density).toInt()
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xff0f0f0f.toInt())
         }
-        val close = Button(this).apply { text = getString(if (forPost) com.hhst.youtubelite.R.string.post_auth_close else com.hhst.youtubelite.R.string.chat_auth_close); setOnClickListener { finish() } }
+        close = Button(this).apply {
+            text = getString(if (forPost) com.hhst.youtubelite.R.string.post_auth_close else com.hhst.youtubelite.R.string.chat_auth_close)
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(buttonMarginH, buttonMarginV, buttonMarginH, 0)
+            }
+            setOnClickListener { finish() }
+        }
         status = TextView(this).apply {
-            setTextColor(0xfff1f1f1.toInt()); textSize = 16f
-            setPadding(24, 16, 24, 16)
+            textSize = 16f
+            setPadding(buttonMarginH, (12 * density).toInt(), buttonMarginH, (12 * density).toInt())
             text = getString(if (forPost) com.hhst.youtubelite.R.string.post_auth_explanation else com.hhst.youtubelite.R.string.chat_auth_explanation, expected?.email ?: expected?.name.orEmpty())
         }
         verify = Button(this).apply {
             text = getString(com.hhst.youtubelite.R.string.chat_auth_continue)
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(buttonMarginH, buttonMarginV, buttonMarginH, buttonMarginV)
+            }
             setOnClickListener { verifySession() }
         }
         root.addView(close); root.addView(status)
         setContentView(root)
+        applyAppearance()
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -94,7 +118,61 @@ class ChatWebSignInActivity : ComponentActivity() {
         timerHandle = timers.acquire(WebViewTimerOwner.BROWSER)
         root.addView(browser, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(verify)
+        applyAppearance()
         if (savedInstanceState?.getBundle(WEB_STATE)?.let(browser::restoreState) == null) browser.loadUrl(SIGN_IN)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appearanceListener = AppAppearance.onChange { applyAppearance() }
+        applyAppearance()
+    }
+
+    override fun onPause() {
+        appearanceListener?.invoke()
+        appearanceListener = null
+        super.onPause()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyAppearance() {
+        val dark = AppAppearance.dark
+            ?: (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+        val background = if (dark) Color.BLACK else Color.WHITE
+        val surface = if (dark) 0xFF212121.toInt() else 0xFFF2F2F2.toInt()
+        val ink = if (dark) 0xFFF1F1F1.toInt() else 0xFF0F0F0F.toInt()
+        val actionBg = if (dark) Color.WHITE else 0xFF0F0F0F.toInt()
+        val actionFg = if (dark) 0xFF0F0F0F.toInt() else Color.WHITE
+        val radius = 24f * resources.displayMetrics.density
+        val padH = (20 * resources.displayMetrics.density).toInt()
+        val padV = (10 * resources.displayMetrics.density).toInt()
+
+        window.setBackgroundDrawable(background.toDrawable())
+        window.statusBarColor = background
+        window.navigationBarColor = background
+        WindowInsetsControllerCompat(window, root).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+        root.setBackgroundColor(background)
+        status.setTextColor(ink)
+        close.setTextColor(ink)
+        close.background = GradientDrawable().apply {
+            setColor(surface)
+            cornerRadius = radius
+        }
+        close.setPadding(padH, padV, padH, padV)
+        verify.setTextColor(actionFg)
+        verify.background = GradientDrawable().apply {
+            setColor(actionBg)
+            cornerRadius = radius
+        }
+        verify.setPadding(padH, padV, padH, padV)
+        web?.let { browser ->
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(browser.settings, dark)
+            }
+        }
     }
 
     private fun verifySession() {
