@@ -125,7 +125,9 @@ class MediaSourceResolver(
             return scoped.resolve(stream, metadata, preferredQuality, audioTrackKey, forceMuxed, subtitleKey, excludeClient)
         }
         val meta = sessionMetadata(metadata)
-        if (metadata.isLive) return resolveLive(stream, subtitleKey, meta)
+        if (metadata.isLive) {
+            return resolveLive(stream, metadata, preferredQuality, audioTrackKey, forceMuxed, subtitleKey, excludeClient, meta)
+        }
 
         val subtitles = SubtitleSelection.select(stream.subtitles, subtitleKey)
         val durationMs = metadata.duration * 1000
@@ -255,6 +257,7 @@ class MediaSourceResolver(
         requirePoToken: Boolean,
         allowAndroidVr: Boolean = false,
         requireWindowExempt: Boolean = false,
+        cached: Boolean = true,
         meta: MediaMetadata,
     ): Resolved? {
         var videos = StreamSelection.preferPlayable(
@@ -284,14 +287,23 @@ class MediaSourceResolver(
         // Never null for a non-empty pool (falls back to best).
         val video = StreamSelection.selectVideo(videoPool, preferredQuality) ?: return null
         return Resolved(
-            mediaSource = mergedAdaptive(videoPool, audio, subtitles, durationMs, meta),
+            mediaSource = mergedAdaptive(videoPool, audio, subtitles, durationMs, cached, meta),
             videoFormat = video,
             audioFormat = audio,
             videoFormats = videoPool,
         )
     }
 
-    private fun resolveLive(stream: Stream, subtitleKey: String?, meta: MediaMetadata): Resolved {
+    private fun resolveLive(
+        stream: Stream,
+        metadata: Metadata,
+        preferredQuality: String?,
+        audioTrackKey: String?,
+        forceMuxed: Boolean,
+        subtitleKey: String?,
+        excludeClient: String?,
+        meta: MediaMetadata,
+    ): Resolved {
         val liveItem = { url: String ->
             MediaItem.Builder()
                 .setUri(url)
@@ -304,7 +316,9 @@ class MediaSourceResolver(
                 .build()
         }
         val subtitles = SubtitleSelection.select(stream.subtitles, subtitleKey)
-        stream.dashUrl?.takeIf { it.isNotBlank() }?.let { url ->
+        stream.dashUrl?.takeIf {
+            it.isNotBlank() && (excludeClient == null || stream.dashRequestPlan?.client?.clientName != excludeClient)
+        }?.let { url ->
             val factory = DashMediaSource.Factory(
                 DefaultDashChunkSource.Factory(dataSources.manifest(stream.dashRequestPlan)),
                 dataSources.manifest(stream.dashRequestPlan),
@@ -315,7 +329,9 @@ class MediaSourceResolver(
                 null, null,
             )
         }
-        stream.hlsUrl?.takeIf { it.isNotBlank() }?.let { url ->
+        stream.hlsUrl?.takeIf {
+            it.isNotBlank() && (excludeClient == null || stream.hlsRequestPlan?.client?.clientName != excludeClient)
+        }?.let { url ->
             val factory = HlsMediaSource.Factory(dataSources.manifest(stream.hlsRequestPlan))
                 .setLoadErrorHandlingPolicy(PlaybackLoadErrorPolicy())
                 .setAllowChunklessPreparation(true)
@@ -324,16 +340,35 @@ class MediaSourceResolver(
                 null, null,
             )
         }
+        val formats = if (excludeClient == null) stream.formats
+        else stream.formats.filter { format ->
+            (format.requestPlan?.client?.clientName ?: StreamSelection.streamingClient(format.url)) != excludeClient
+        }.ifEmpty { stream.formats }
+        val durationMs = metadata.duration * 1000
+        // Premieres / post-live DVR carry live=true with a finite duration and adaptive sidx
+        // streams without HLS/DASH manifests; resolve them as uncached synthetic DASH first.
+        if (!forceMuxed && durationMs > 0) {
+            adaptive(
+                formats, subtitles, durationMs, preferredQuality, audioTrackKey,
+                requirePoToken = false, allowAndroidVr = true, cached = false, meta = meta,
+            )?.let { return it }
+        }
         // Some "live" entries only have progressive formats; reuse VOD
         // playable filtering so AV1 is not picked on devices without decode.
         // Muxed only: an adaptive highest-height pick would be videoOnly and
         // play silent video. UNCACHED: live bytes must never land in the VOD LRU.
-        val best = StreamSelection.preferPlayable(
-            stream.formats.filter(StreamSelection::isMuxed),
-        ).maxByOrNull { it.height }
+        val best = pickMuxed(formats, allowVr = true, preferredQuality = preferredQuality)
             ?: throw IllegalStateException("LIVE_STREAM_SOURCE_UNAVAILABLE")
         return Resolved(
-            withSubtitles(progressive(best.url, best.mimeType.ifBlank { null }, meta, dataSources.ytLiveProgressive), subtitles),
+            withSubtitles(
+                progressive(
+                    best.url,
+                    best.mimeType.ifBlank { null },
+                    meta,
+                    dataSources.formats(listOfNotNull(best), dash = false, cached = false),
+                ),
+                subtitles,
+            ),
             best, null,
         )
     }
@@ -343,12 +378,13 @@ class MediaSourceResolver(
         audio: Format,
         subtitles: List<Subtitle>,
         durationMs: Long,
+        cached: Boolean,
         meta: MediaMetadata,
     ): MediaSource = withSubtitles(
         MergingMediaSource(
             true,
-            syntheticDash(DashManifestFactory.buildVideoPool(videos, durationMs), meta, videos),
-            syntheticDash(DashManifestFactory.build(audio, durationMs), meta, listOf(audio)),
+            syntheticDash(DashManifestFactory.buildVideoPool(videos, durationMs), meta, videos, cached),
+            syntheticDash(DashManifestFactory.build(audio, durationMs), meta, listOf(audio), cached),
         ),
         subtitles,
     )
@@ -386,11 +422,11 @@ class MediaSourceResolver(
         subtitleSources(SubtitleSelection.select(subtitles, trackKey)).isNotEmpty()
 
     /** Synthetic DASH manifest served from a data: URI; chunks via cached YT factory. */
-    private fun syntheticDash(mpd: String, meta: MediaMetadata, formats: List<Format>): MediaSource {
+    private fun syntheticDash(mpd: String, meta: MediaMetadata, formats: List<Format>, cached: Boolean = true): MediaSource {
         val item = MediaItem.fromUri(DashManifestFactory.dataUri(mpd))
             .buildUpon().setMediaMetadata(meta).build()
         return DashMediaSource.Factory(
-            DefaultDashChunkSource.Factory(dataSources.formats(formats)),
+            DefaultDashChunkSource.Factory(dataSources.formats(formats, cached = cached)),
             DataSource.Factory { DataSchemeDataSource() },
         ).setLoadErrorHandlingPolicy(PlaybackLoadErrorPolicy()).createMediaSource(item)
     }

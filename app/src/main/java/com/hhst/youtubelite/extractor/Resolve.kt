@@ -26,7 +26,7 @@ internal fun mapStream(load: PlaybackLoad, context: ExtractionContext): Stream {
             availableAfterMillis = if (protocol == MediaProtocol.HLS || protocol == MediaProtocol.DASH) readyAfterMs else 0)
 
     // Muxed formats may arrive as the ANDROID reel floor; their URLs answer to that identity.
-    val floorClient = load.floorClient?.let(MscPlayback::mapClient) ?: client
+    val floorClient = if (load.floorClient != null) StreamClient.ANDROID else client
     val formats = (answer.muxedFormats.asSequence().map {
         // Muxed itag 18 videoplayback ignores `range=` and serves Range headers.
         it.toFormat(chunkPlan(it, context, floorClient, expiresAt, MediaRange.HEADER,

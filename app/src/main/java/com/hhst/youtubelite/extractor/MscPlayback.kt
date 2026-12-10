@@ -85,7 +85,7 @@ class MscPlayback(
                 if (request.signedIn) "AUTHENTICATED" else "ANONYMOUS",
                 task.context.session.configurationSource, task.context.session.networkGeneration, task.attempts.takeLast(12)))
             fun load() = session.load(videoId, request, preference, fresh = fresh,
-                includeMuxedFloor = context.catalog || fresh, deferred = deferred.map(::toPlayerClient).toSet(),
+                includeMuxedFloor = context.catalog || fresh, deferred = deferred.mapNotNull(::toPlayerClientOrNull).toSet(),
                 cacheNamespace = playbackCacheNamespace(context))
             var loaded = load()
             context.check()
@@ -274,7 +274,12 @@ class MscPlayback(
             StreamClient.WEB_SAFARI -> PlayerClient.WEB_SAFARI
             StreamClient.TV -> PlayerClient.TV
             StreamClient.TV_TIZEN -> PlayerClient.TV_TIZEN
-            StreamClient.ANDROID_VR -> PlayerClient.ANDROID_VR
+            StreamClient.ANDROID_VR, StreamClient.ANDROID -> PlayerClient.ANDROID_VR
+        }
+
+        fun toPlayerClientOrNull(client: StreamClient): PlayerClient? = when (client) {
+            StreamClient.ANDROID -> null
+            else -> toPlayerClient(client)
         }
 
         /** Audio-track semantics from the `xtags` chain parameter, falling back to track flags. */

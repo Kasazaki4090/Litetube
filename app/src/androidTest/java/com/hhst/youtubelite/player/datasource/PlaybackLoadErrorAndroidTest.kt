@@ -413,4 +413,82 @@ class PlaybackLoadErrorAndroidTest {
             server.shutdown()
         }
     }
+
+    @Test fun liveProgressiveUsesRequestPlanAndRegistersPlanOn403() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(403))
+        server.enqueue(MockResponse().setResponseCode(403))
+        server.start()
+        var player: ExoPlayer? = null
+        val http = OkHttpClient()
+        try {
+            val session = YoutubeWebSession("live-plan-fixture", WebAccount.ANONYMOUS, 0, null,
+                "", "", "visitor", "fixture-UA", 1, null, "fixture", JsonObject(emptyMap()), { "" })
+            val plan = MediaRequestPlan(session, StreamClient.ANDROID_VR, MediaProtocol.HTTPS, MediaRange.HEADER, allowPostFallback = true)
+            val plans = YoutubeMediaRequests({ true }, ExtractionDiagnostics())
+            val mediaUrl = server.url("/videoplayback?itag=18&c=ANDROID_VR").toString()
+            val stream = Stream().apply {
+                formats = listOf(Format(url = mediaUrl, height = 360,
+                    codec = "avc1.42001e,mp4a.40.2", mimeType = "video/mp4", itag = 18, requestPlan = plan))
+            }
+            val metadata = Metadata().apply { id = "Ma7bd7lJ6zM"; duration = 810; isLive = true }
+            val resolver = MediaSourceResolver(PlayerDataSource.create(instrumentation.targetContext, http, plans))
+            val source = resolver.resolve(stream, metadata).mediaSource
+            val done = CountDownLatch(1)
+            val failure = AtomicReference<PlaybackException>()
+            instrumentation.runOnMainSync {
+                player = ExoPlayer.Builder(instrumentation.targetContext).build().apply {
+                    addListener(object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) { failure.set(error); done.countDown() }
+                    })
+                    setMediaSource(source); prepare()
+                }
+            }
+            assertTrue("Live progressive 403 did not reach recovery", done.await(5, TimeUnit.SECONDS))
+            assertEquals(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, failure.get().errorCode)
+            assertEquals(StreamClient.ANDROID_VR, plans.plan(mediaUrl)?.client)
+            val get = server.takeRequest(1, TimeUnit.SECONDS)
+            val post = server.takeRequest(1, TimeUnit.SECONDS)
+            assertEquals("GET", get?.method)
+            assertEquals(plan.userAgent, get?.getHeader("User-Agent"))
+            assertEquals("POST", post?.method)
+            assertEquals(plan.userAgent, post?.getHeader("User-Agent"))
+        } finally {
+            instrumentation.runOnMainSync { player?.release() }
+            http.connectionPool.evictAll()
+            http.dispatcher.executorService.shutdown()
+            server.shutdown()
+        }
+    }
+
+    @Test fun livePremiereWithFiniteDurationResolvesAdaptivePoolAndBindsPlan() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val session = YoutubeWebSession("premiere-fixture", WebAccount.ANONYMOUS, 0, null,
+            "", "", "visitor", "fixture-UA", 1, null, "fixture", JsonObject(emptyMap()), { "" })
+        val plan = MediaRequestPlan(session, StreamClient.ANDROID_VR, MediaProtocol.HTTPS, MediaRange.QUERY, allowPostFallback = true)
+        val muxedPlan = MediaRequestPlan(session, StreamClient.ANDROID_VR, MediaProtocol.HTTPS, MediaRange.HEADER, allowPostFallback = true)
+        val muxed = Format(url = "https://example.invalid/videoplayback?itag=18&c=ANDROID_VR", height = 360,
+            codec = "avc1.42001e,mp4a.40.2", mimeType = "video/mp4", itag = 18, requestPlan = muxedPlan)
+        val video1080 = Format(url = "https://example.invalid/videoplayback?itag=137&c=ANDROID_VR", height = 1080, width = 1920,
+            fps = 30, videoOnly = true, codec = "avc1.640028", mimeType = "video/mp4", bitrate = 4_000_000, itag = 137,
+            initStart = 0, initEnd = 100, indexStart = 101, indexEnd = 200, requestPlan = plan)
+        val audio140 = Format(url = "https://example.invalid/videoplayback?itag=140&c=ANDROID_VR", audioOnly = true,
+            codec = "mp4a.40.2", mimeType = "audio/mp4", bitrate = 128_000, itag = 140,
+            initStart = 0, initEnd = 100, indexStart = 101, indexEnd = 200, requestPlan = plan)
+        val stream = Stream().apply { formats = listOf(muxed, video1080, audio140) }
+        val metadata = Metadata().apply { id = "Ma7bd7lJ6zM"; duration = 810; isLive = true }
+        val http = OkHttpClient()
+        try {
+            val resolver = MediaSourceResolver(PlayerDataSource.create(instrumentation.targetContext, http))
+            val resolved = resolver.resolve(stream, metadata)
+            assertEquals(video1080, resolved.videoFormat)
+            assertEquals(audio140, resolved.audioFormat)
+            assertEquals(listOf(video1080), resolved.videoFormats)
+            assertEquals(muxed, resolver.resolve(stream, metadata, forceMuxed = true).videoFormat)
+        } finally {
+            http.connectionPool.evictAll()
+            http.dispatcher.executorService.shutdown()
+        }
+    }
 }

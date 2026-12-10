@@ -244,6 +244,42 @@ class PlaybackIdentityTest {
         assertTrue(attempts.all { it.status == "LOGIN_REQUIRED" && it.error?.code == "playability_bot_check" })
     }
 
+    @Test fun premiereLiveFallbackUsesAndroidVrWhileVodFloorUsesAndroid() {
+        val playback = MscPlayback(solver, tokens, { RequestContext(visitor = "persistent-visitor") })
+        val vodContext = context("page-visitor", catalog = true, respond = { url, _ ->
+            if (url.contains("reel_item_watch")) """{"playerResponse":{"videoDetails":{"videoId":"$id"},
+                "streamingData":{"formats":[{"itag":18,"mimeType":"video/mp4","url":"https://media.example.test/muxed"}]}}}"""
+            else """{"videoDetails":{"videoId":"$id","lengthSeconds":"60"},"streamingData":{"adaptiveFormats":[
+                {"itag":137,"mimeType":"video/mp4","url":"https://media.example.test/video","height":1080},
+                {"itag":140,"mimeType":"audio/mp4","url":"https://media.example.test/audio"}]}}"""
+        })
+        val vod = playback.resolve(id, vodContext, null, false, emptySet())
+        assertEquals(StreamClient.ANDROID, vod.stream.formats.first { !it.videoOnly && !it.audioOnly }.requestPlan?.client)
+        assertEquals(StreamClient.VISIONOS, vod.stream.formats.first { it.videoOnly }.requestPlan?.client)
+
+        val premiereId = "premiere001"
+        val premierePlayback = MscPlayback(solver, tokens, { RequestContext(visitor = "persistent-visitor") })
+        val premiereContext = context("page-visitor", respond = { _, body ->
+            val client = Regex("\"clientName\"\\s*:\\s*\"([^\"]+)\"").find(String(body))!!.groupValues[1]
+            if (client == "ANDROID_VR") """{
+                "playabilityStatus":{"status":"OK","liveStreamability":{}},
+                "videoDetails":{"videoId":"$premiereId","lengthSeconds":"810","isLive":true},
+                "streamingData":{
+                    "formats":[{"itag":18,"mimeType":"video/mp4","height":360,"url":"https://media.example.test/vr-muxed"}],
+                    "adaptiveFormats":[
+                        {"itag":137,"mimeType":"video/mp4","height":1080,"url":"https://media.example.test/vr-video"},
+                        {"itag":140,"mimeType":"audio/mp4","url":"https://media.example.test/vr-audio"}]}}"""
+            else """{"playabilityStatus":{"status":"OK","liveStreamability":{}},
+                "videoDetails":{"videoId":"$premiereId","lengthSeconds":"810","isLive":true},
+                "streamingData":{"adaptiveFormats":[
+                    {"itag":137,"mimeType":"video/mp4","height":1080,"url":"https://media.example.test/adaptive"}]}}"""
+        })
+        val premiere = premierePlayback.resolve(premiereId, premiereContext, null, false, emptySet())
+        assertTrue(premiere.metadata.isLive)
+        assertEquals(810L, premiere.metadata.duration)
+        assertTrue(premiere.stream.formats.all { it.requestPlan?.client == StreamClient.ANDROID_VR })
+    }
+
     private fun context(visitor: String, account: WebAccount = WebAccount.ANONYMOUS, response: String? = null,
         catalog: Boolean = false, respond: ((String, ByteArray) -> String)? = null,
         captureHeaders: ((Map<String, List<String>>) -> Unit)? = null): ExtractionContext {

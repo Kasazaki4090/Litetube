@@ -42,8 +42,14 @@ enum class StreamClient(
         playerUserAgent(PlayerClient.TV),
         true, false,
     ),
-    /** Labels reel-floor muxed URLs minted under the ANDROID identity; never issues /player requests itself. */
+    /** Direct ANDROID_VR /player client (Oculus Quest identity). */
     ANDROID_VR(
+        "ANDROID_VR", 28, "1.65.10",
+        playerUserAgent(PlayerClient.ANDROID_VR),
+        false, false,
+    ),
+    /** Reel-floor muxed URLs minted under the ANDROID identity; never issues /player requests itself. */
+    ANDROID(
         "ANDROID", 3, "21.03.36",
         "com.google.android.youtube/21.03.36 (Linux; U; Android 16; US) gzip",
         false, false,
