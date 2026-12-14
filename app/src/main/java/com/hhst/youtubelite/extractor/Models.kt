@@ -98,6 +98,26 @@ data class Manifest(
 )
 
 @Serializable
+data class SabrFormatDescriptor(
+    val itag: Int,
+    val lastModified: Long = 0L,
+    val xtags: String? = null,
+    val mimeType: String = "",
+    val bitrate: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Int = 0,
+    val approxDurationMs: Long = -1L,
+)
+
+@Serializable
+data class SabrConfig(
+    val serverAbrStreamingUrl: String,
+    val ustreamerConfig: String,
+    val formats: List<SabrFormatDescriptor> = emptyList(),
+)
+
+@Serializable
 class Stream(
     var formats: List<Format> = emptyList(),
     var subtitles: List<Subtitle> = emptyList(),
@@ -108,6 +128,8 @@ class Stream(
     @Transient var manifests: List<Manifest> = emptyList(),
     /** Playback stats endpoints from the same successful player response; never persisted. */
     @Transient var tracking: PlayerTracking? = null,
+    /** SABR streaming descriptor (for future Media3 SABR DataSource consumption). */
+    @Transient var sabrConfig: SabrConfig? = null,
 ) {
     fun copyFrom(other: Stream) {
         formats = other.formats
@@ -118,6 +140,7 @@ class Stream(
         hlsRequestPlan = other.hlsRequestPlan
         manifests = other.manifests
         tracking = other.tracking
+        sabrConfig = other.sabrConfig
     }
 
     /** Keep the complete source context for an already extracted fallback, without another API call. */

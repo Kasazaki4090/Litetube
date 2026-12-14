@@ -174,11 +174,32 @@ class AndroidChallengeSolver(
             return it
         }
         if (!file.isFile) {
-            val response = context.get(url, mapOf("User-Agent" to listOf(context.session.userAgent)))
-            if (response.responseCode != 200 || response.responseBody.length > 8 * 1024 * 1024) throw IOException("PLAYER_SOURCE_HTTP")
+            // Upstream YouTubeInfoExtractor/PlayerDataExtractors: retry player.js download up to 3 times on transient failures.
+            var body: String? = null
+            var lastError: IOException? = null
+            for (attempt in 1..3) {
+                context.check()
+                try {
+                    val response = context.get(url, mapOf("User-Agent" to listOf(context.session.userAgent)))
+                    if (response.responseCode == 200 && response.responseBody.isNotBlank() && response.responseBody.length <= 8 * 1024 * 1024) {
+                        body = response.responseBody
+                        break
+                    }
+                    lastError = IOException("PLAYER_SOURCE_HTTP:${response.responseCode}")
+                } catch (failure: IOException) {
+                    lastError = failure
+                }
+                if (attempt < 3) {
+                    try { Thread.sleep(250L * attempt) } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IOException("PLAYER_SOURCE_INTERRUPTED", interrupted)
+                    }
+                }
+            }
+            val downloaded = body ?: throw (lastError ?: IOException("PLAYER_SOURCE_HTTP"))
             val temporary = File(directory, file.name + ".tmp")
             try {
-                temporary.writeText(response.responseBody)
+                temporary.writeText(downloaded)
                 context.check()
                 if (!temporary.renameTo(file)) throw IOException("PLAYER_SOURCE_STORAGE")
             } finally { temporary.delete() }

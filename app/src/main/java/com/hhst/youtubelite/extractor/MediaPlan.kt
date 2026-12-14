@@ -38,7 +38,7 @@ enum class StreamClient(
         true, true,
     ),
     TV(
-        "TVHTML5", 7, "5.20260707",
+        "TVHTML5", 7, "7.20260901.15.00",
         playerUserAgent(PlayerClient.TV),
         true, false,
     ),
@@ -59,6 +59,11 @@ enum class StreamClient(
         playerUserAgent(PlayerClient.TV_TIZEN),
         true, false,
     ),
+    TV_DOWNGRADED(
+        "TVHTML5", 7, "5.20260901",
+        playerUserAgent(PlayerClient.TV_DOWNGRADED),
+        true, false,
+    ),
     ;
     fun userAgent(session: YoutubeWebSession): String = fixedUserAgent ?: session.userAgent
 
@@ -67,6 +72,7 @@ enum class StreamClient(
         else version
 
     val webTokens: Boolean get() = clientName.startsWith("WEB")
+    val tvTokens: Boolean get() = this == TV || this == TV_TIZEN
 
     companion object {
         fun byName(name: String): StreamClient? = entries.firstOrNull {

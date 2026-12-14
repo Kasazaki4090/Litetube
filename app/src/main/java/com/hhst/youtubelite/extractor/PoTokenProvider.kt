@@ -27,6 +27,10 @@ class PoTokenProvider(
 ) : PoTokenMinter {
     private val app = context.applicationContext
     private val lock = Any()
+    private val tvLock = Any()
+    private val prefs by lazy { app.getSharedPreferences("msc_kept_tokens", Context.MODE_PRIVATE) }
+    @Volatile private var tvToken: PoTokenMinter.Token? = null
+    @Volatile private var tvTokenUa: String = ""
     private var runtime: HiddenJavascriptRuntime? = null
     private var scope = ""
     private var expires = 0L
@@ -45,7 +49,9 @@ class PoTokenProvider(
         if (runtime != null && System.currentTimeMillis() - lastUsed >= MINTER_IDLE_MS) releaseMinter()
     } }, 60, 60, TimeUnit.SECONDS) }
 
-    override fun mint(request: PoTokenMinter.TokenRequest, context: ExtractionContext): PoTokenMinter.Token = synchronized(lock) {
+    override fun mint(request: PoTokenMinter.TokenRequest, context: ExtractionContext): PoTokenMinter.Token {
+        if (request.client.tvTokens) return mintTvToken(request, context)
+        return synchronized(lock) {
         if (!request.client.webTokens || request.scope != context.session.scope() || request.identifier.isBlank()) throw IOException("PO_UNSUPPORTED_CONTEXT")
         context.check()
         tokens[request.cacheKey()]?.takeIf { System.currentTimeMillis() + 30_000 < it.expiresAtMillis }?.let {
@@ -77,6 +83,132 @@ class PoTokenProvider(
             clear()
             throw if (failure is IOException) failure else IOException("PO_INITIALIZATION", failure)
         }
+        }
+    }
+
+    /**
+     * Upstream TvPoTokenProvider + KeptTokens port:
+     * TV poToken is a session token bound to LIVING_ROOM_PO_TOKEN_ID from /tv, minted
+     * under the TV User-Agent, retried up to 3 times if >120 chars (untrusted BotGuard run),
+     * persisted across restarts, and its WebView is closed immediately after minting.
+     */
+    private fun mintTvToken(request: PoTokenMinter.TokenRequest, originalContext: ExtractionContext): PoTokenMinter.Token = synchronized(tvLock) {
+        originalContext.check()
+        val tvUa = com.liskovsoft.youtubeapi.videoinfo.V2.playerUserAgent(com.liskovsoft.youtubeapi.videoinfo.V2.PlayerClient.TV)
+        val now = System.currentTimeMillis()
+        tvToken?.takeIf { tvTokenUa == tvUa && now + 30_000 < it.expiresAtMillis }?.let {
+            originalContext.diagnostics.event("token-cache", request.client.name, "HIT:TV_MEM", 0, 0)
+            return it
+        }
+        loadKeptTvToken(tvUa)?.takeIf { now + 30_000 < it.expiresAtMillis }?.let { kept ->
+            tvToken = kept
+            tvTokenUa = tvUa
+            originalContext.diagnostics.event("token-cache", request.client.name, "HIT:TV_KEPT", 0, 0)
+            return kept
+        }
+        val context = originalContext.withTimeLimit(20_000)
+        val start = System.nanoTime()
+        fun remaining(): Long = (20_000 - (System.nanoTime() - start) / 1_000_000).coerceAtMost(context.remainingMillis()).also {
+            if (it <= 0) throw IOException("PO_INITIALIZATION_TIMEOUT")
+        }
+        val tvHeaders = mapOf("User-Agent" to listOf(tvUa))
+        val tvPage = context.get("${YoutubeSessionProvider.ORIGIN}/tv", tvHeaders)
+        requireResponse(tvPage, "PO_TV_PAGE")
+        val livingRoomId = TV_LIVING_ROOM_ID_REGEX.find(tvPage.responseBody)?.groupValues?.getOrNull(1)
+            ?.replace("\\u003d", "=")?.takeIf { it.isNotBlank() }
+            ?: throw IOException("PO_NO_LIVING_ROOM_ID")
+        val visitorData = TV_VISITOR_DATA_REGEX.find(tvPage.responseBody)?.groupValues?.getOrNull(1)
+            ?.takeIf { it.isNotBlank() } ?: context.session.visitorData
+
+        val tvConfigPage = runCatching {
+            context.get("${YoutubeSessionProvider.ORIGIN}/tv_config?action_get_config=true&client=lb4&theme=cl", tvHeaders)
+        }.getOrNull()
+        val requestKey = tvConfigPage?.takeIf { it.responseCode == 200 }?.let {
+            TV_REQUEST_KEY_REGEX.find(it.responseBody)?.groupValues?.getOrNull(1)?.takeIf { k -> k.isNotBlank() }
+        } ?: DEFAULT_BG_REQUEST_KEY
+
+        val attHeaders = mapOf(
+            "User-Agent" to listOf(tvUa),
+            "Content-Type" to listOf("application/json"),
+            "Origin" to listOf(YoutubeSessionProvider.ORIGIN),
+            "Referer" to listOf("${YoutubeSessionProvider.ORIGIN}/tv"),
+            "X-Youtube-Client-Name" to listOf("7"),
+            "X-Youtube-Client-Version" to listOf("7.20260901.15.00"),
+        ) + (if (!visitorData.isNullOrBlank()) mapOf("X-Goog-Visitor-Id" to listOf(visitorData)) else emptyMap())
+        val visitorField = if (!visitorData.isNullOrBlank()) ""","visitorData":"$visitorData"""" else ""
+        val attBody = """{"context":{"client":{"clientName":"TVHTML5","clientVersion":"7.20260901.15.00","clientScreen":"WATCH","userAgent":"$tvUa","hl":"en","gl":"US"$visitorField}},"engagementType":"ENGAGEMENT_TYPE_UNBOUND"}"""
+        val attResponse = context.post("${YoutubeSessionProvider.ORIGIN}/youtubei/v1/att/get?prettyPrint=false", attHeaders, attBody.toByteArray())
+        requireResponse(attResponse, "PO_TV_ATTESTATION")
+        val challenge = (parseJson(attResponse.responseBody) as JsonObject)["bgChallenge"] as? JsonObject
+            ?: throw IOException("PO_NO_CHALLENGE")
+        val interpreter = challenge.objOrNull("interpreterUrl")?.get("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue")?.asText
+            ?: throw IOException("PO_NO_CHALLENGE")
+        val interpreterUrl = if (interpreter.startsWith("//")) "https:$interpreter" else interpreter
+        val uri = URI(interpreterUrl)
+        if (uri.scheme != "https" || uri.host !in setOf("www.youtube.com", "www.google.com", "www.gstatic.com")) {
+            throw IOException("PO_INTERPRETER_ORIGIN")
+        }
+        val interpreterSource = context.get(interpreterUrl, tvHeaders)
+        requireResponse(interpreterSource, "PO_INTERPRETER")
+        val bgBundle = app.assets.open("potoken/bgutils.js").bufferedReader().use { it.readText() }
+
+        fun mintOnce(): PoTokenMinter.Token = heavy.run(context) {
+            val tvRuntime = HiddenJavascriptRuntime(app, timers, WebViewTimerOwner.POTOKEN, tvUa)
+            try {
+                tvRuntime.evaluate(bgBundle + "\n'loaded'", remaining(), context)
+                tvRuntime.evaluate("globalThis.yt={config:{}};\n" + interpreterSource.responseBody + "\n'loaded'", remaining(), context)
+                val snapshot = tvRuntime.evaluate("WebPo.snapshot($challenge)", remaining(), context)
+                val genHeaders = mapOf(
+                    "User-Agent" to listOf(tvUa),
+                    "Content-Type" to listOf("application/json+protobuf"),
+                    "x-goog-api-key" to listOf("AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"),
+                    "x-user-agent" to listOf("grpc-web-javascript/0.1"),
+                )
+                val genResp = context.post("${YoutubeSessionProvider.ORIGIN}/api/jnn/v1/GenerateIT", genHeaders,
+                    JsonArray(listOf(requestKey, snapshot).map(::JsonPrimitive)).toString().toByteArray())
+                requireResponse(genResp, "PO_TV_INTEGRITY")
+                val integrity = parsePoIntegrity(genResp.responseBody)
+                tvRuntime.evaluate("WebPo.initialize(${Json.encodeToString(integrity)})", remaining(), context)
+                val pot = tvRuntime.evaluate("WebPo.mint(${JsonPrimitive(livingRoomId)})", remaining(), context)
+                if (pot.isBlank()) throw IOException("PO_EMPTY_TOKEN")
+                val exp = System.currentTimeMillis() + integrity.estimatedTtlSecs * 1000
+                PoTokenMinter.Token(pot, exp, livingRoomId, visitorData)
+            } finally {
+                tvRuntime.close()
+            }
+        }
+
+        // Upstream mintTrusted: retry up to 3 times if BotGuard returns an untrusted (>120 char) token.
+        var best = mintOnce()
+        for (attempt in 2..MAX_TV_MINT_ATTEMPTS) {
+            if (best.value.length <= MAX_TRUSTED_POT_LENGTH) break
+            val next = runCatching { mintOnce() }.getOrNull() ?: continue
+            if (next.value.length < best.value.length) best = next
+        }
+        tvToken = best
+        tvTokenUa = tvUa
+        if (best.value.length <= MAX_TRUSTED_POT_LENGTH) {
+            storeKeptTvToken(KeptTvPoToken(best.value, visitorData.orEmpty(), livingRoomId, best.expiresAtMillis, tvUa))
+        }
+        context.diagnostics.event("token-init", request.client.name, "tv:len=${best.value.length}", (System.nanoTime() - start) / 1_000_000, 200)
+        return best
+    }
+
+    private fun loadKeptTvToken(userAgent: String): PoTokenMinter.Token? = runCatching {
+        val raw = prefs.getString(KEY_KEPT_TV_TOKEN, null) ?: return null
+        val kept = Json.decodeFromString(KeptTvPoToken.serializer(), raw)
+        if (kept.userAgent != userAgent || kept.poToken.isBlank() || kept.livingRoomId.isBlank()) return null
+        PoTokenMinter.Token(kept.poToken, kept.expiresAtMillis, kept.livingRoomId, kept.visitorData.takeIf { it.isNotBlank() })
+    }.getOrNull()
+
+    private fun storeKeptTvToken(kept: KeptTvPoToken) {
+        runCatching { prefs.edit().putString(KEY_KEPT_TV_TOKEN, Json.encodeToString(KeptTvPoToken.serializer(), kept)).apply() }
+    }
+
+    private fun clearTvToken() = synchronized(tvLock) {
+        tvToken = null
+        tvTokenUa = ""
+        runCatching { prefs.edit().remove(KEY_KEPT_TV_TOKEN).apply() }
     }
 
     private fun initializeMinter(originalContext: ExtractionContext, newScope: String) {
@@ -171,13 +303,34 @@ class PoTokenProvider(
     override fun finished(context: ExtractionContext) = synchronized(lock) {
         if (lowRam && scope == context.session.scope()) releaseMinter()
     }
-    override fun invalidateAll() = synchronized(lock) { clear() }
+    override fun invalidateAll() {
+        synchronized(lock) { clear() }
+        clearTvToken()
+    }
     private fun releaseMinter() { runtime?.close(); runtime = null; scope = ""; expires = 0; refreshAt = 0 }
     private fun clear() { tokens.clear(); releaseMinter() }
 
-    private companion object { const val MINTER_IDLE_MS = 5 * 60_000L }
+    private companion object {
+        const val MINTER_IDLE_MS = 5 * 60_000L
+        const val MAX_TRUSTED_POT_LENGTH = 120
+        const val MAX_TV_MINT_ATTEMPTS = 3
+        const val DEFAULT_BG_REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
+        const val KEY_KEPT_TV_TOKEN = "tv_po_token"
+        val TV_LIVING_ROOM_ID_REGEX = Regex("\"LIVING_ROOM_PO_TOKEN_ID\":\"(.*?)\"")
+        val TV_VISITOR_DATA_REGEX = Regex("\"visitorData\":\"(.*?)\"")
+        val TV_REQUEST_KEY_REGEX = Regex("\"challengeRequestKey\":\"(.*?)\"")
+    }
 
 }
+
+@kotlinx.serialization.Serializable
+internal data class KeptTvPoToken(
+    val poToken: String,
+    val visitorData: String,
+    val livingRoomId: String,
+    val expiresAtMillis: Long,
+    val userAgent: String,
+)
 
 /** GenerateIT refresh threshold/fallback are optional; a two-item reply is valid. */
 @kotlinx.serialization.Serializable

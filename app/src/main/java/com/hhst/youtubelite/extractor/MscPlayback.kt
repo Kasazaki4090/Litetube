@@ -51,10 +51,9 @@ class MscPlayback(
         solver = SolverAdapter(),
         tokens = TokenAdapter(),
         scripts = ScriptProvider(),
-        // Ordinary VOD can start from direct DASH without paying for a web media token and
-        // remote HLS playlists. Keep the account-bearing clients in the same fallback queue:
-        // content that needs them still resolves with the original account context.
-        queues = com.liskovsoft.youtubeapi.videoinfo.V2.PlayerClientQueues(PlayerClient.VISIONOS),
+        // Follow upstream FormatInfoWrapper client priority (TV -> TV_TIZEN -> TV_DOWNGRADED -> ...)
+        // instead of forcing VISIONOS first, which YouTube increasingly strips of direct URLs.
+        queues = com.liskovsoft.youtubeapi.videoinfo.V2.PlayerClientQueues(),
         onAttempt = { attempt ->
             active.get()?.let { task ->
                 task.attempts += attempt
@@ -115,7 +114,11 @@ class MscPlayback(
             // A playable fallback (notably muxed HLS) can omit the audio catalog.
             // Catalog reads may probe one other client; startup never waits for it.
             if (context.catalog && !answer.live && stream.namedAudioTracks() < 2) {
-                val alternate = if (value.client == PlayerClient.VISIONOS) PlayerClient.WEB_SAFARI else PlayerClient.VISIONOS
+                val alternate = when (value.client) {
+                    PlayerClient.TV -> PlayerClient.TV_TIZEN
+                    PlayerClient.VISIONOS -> PlayerClient.WEB_SAFARI
+                    else -> PlayerClient.TV
+                }
                 val supplement = session.load(videoId, request, preference, fresh = false,
                     excluded = PlayerClient.entries.filter { it != alternate }.toSet(), includeMuxedFloor = false,
                     cacheNamespace = playbackCacheNamespace(context))
@@ -204,13 +207,25 @@ class MscPlayback(
         override fun token(request: PlayerTokenRequest): PlayerToken? {
             val task = active.get() ?: return null
             val client = mapClient(request.client)
-            if (!client.webTokens) return null
-            val context = task.webContext()
+            if (!client.webTokens && !client.tvTokens) return null
             val purpose = when (request.purpose) {
                 TokenPurpose.PLAYER -> PoTokenMinter.Purpose.PLAYER
                 TokenPurpose.MEDIA -> PoTokenMinter.Purpose.GVS
                 TokenPurpose.SUBTITLE -> PoTokenMinter.Purpose.SUBS
             }
+            if (client.tvTokens) {
+                if (purpose == PoTokenMinter.Purpose.SUBS) return null
+                val minted = try {
+                    tokens.mint(PoTokenMinter.TokenRequest(purpose, client, MediaProtocol.HTTPS,
+                        PoTokenMinter.Binding.VISITOR, "tv_session", task.context.session.scope()), task.context)
+                } catch (_: IOException) {
+                    AppLog.event(AppLog.Category.EXTRACTOR, "po_token_unavailable",
+                        mapOf("purpose" to purpose.name, "client" to client.name))
+                    return null
+                }
+                return PlayerToken(minted.value, minted.expiresAtMillis, minted.livingRoomPoTokenId, minted.visitorData)
+            }
+            val context = task.webContext()
             // Media tokens use the player request's identity; player and subtitle tokens bind to the video.
             val video = purpose != PoTokenMinter.Purpose.GVS || context.session.videoBoundGvs
             val binding = when {
@@ -264,6 +279,7 @@ class MscPlayback(
             PlayerClient.WEB_SAFARI -> StreamClient.WEB_SAFARI
             PlayerClient.TV -> StreamClient.TV
             PlayerClient.TV_TIZEN -> StreamClient.TV_TIZEN
+            PlayerClient.TV_DOWNGRADED -> StreamClient.TV_DOWNGRADED
             PlayerClient.ANDROID_VR -> StreamClient.ANDROID_VR
         }
 
@@ -274,6 +290,7 @@ class MscPlayback(
             StreamClient.WEB_SAFARI -> PlayerClient.WEB_SAFARI
             StreamClient.TV -> PlayerClient.TV
             StreamClient.TV_TIZEN -> PlayerClient.TV_TIZEN
+            StreamClient.TV_DOWNGRADED -> PlayerClient.TV_DOWNGRADED
             StreamClient.ANDROID_VR, StreamClient.ANDROID -> PlayerClient.ANDROID_VR
         }
 

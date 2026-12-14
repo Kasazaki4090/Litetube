@@ -37,7 +37,12 @@ interface PoTokenMinter {
         fun cacheKey(): String = "$scope:$purpose:$client:$protocol:$binding:$identifier"
     }
 
-    class Token(val value: String, val expiresAtMillis: Long)
+    class Token(
+        val value: String,
+        val expiresAtMillis: Long,
+        val livingRoomPoTokenId: String? = null,
+        val visitorData: String? = null,
+    )
 
     @Throws(IOException::class)
     fun mint(request: TokenRequest, context: ExtractionContext): Token

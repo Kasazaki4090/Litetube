@@ -27,4 +27,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "litube"
-include(":app")
+include(":app", ":msc")

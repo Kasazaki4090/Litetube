@@ -175,7 +175,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(libs.msc)
+    implementation(project(":msc"))
     implementation(libs.guava)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.browser)
