@@ -19,7 +19,11 @@ import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.hhst.youtubelite.core.Constants
+import com.hhst.youtubelite.core.NetworkPreconnector
+import com.hhst.youtubelite.data.media.MediaSession
 import java.io.File
+import java.net.URI
+import java.util.concurrent.Executors
 import okhttp3.OkHttpClient
 import androidx.media3.common.C
 import androidx.media3.exoplayer.hls.HlsDataSourceFactory
@@ -45,7 +49,17 @@ class PlayerDataSource private constructor(
     private val formatFactory: ((List<Format>, Boolean, Boolean, (() -> Unit)?) -> DataSource.Factory)? = null,
     private val hlsFactory: ((MediaRequestPlan) -> HlsDataSourceFactory)? = null,
     private val hlsMediaFactory: ((MediaRequestPlan) -> CacheDataSource)? = null,
+    private val headPrewarmer: ((List<Format>) -> Unit)? = null,
+    private val urlPreconnector: ((String) -> Unit)? = null,
 ) {
+    internal fun prewarmDashHeads(formats: List<Format>) {
+        headPrewarmer?.invoke(formats)
+    }
+
+    internal fun preconnectUrl(url: String) {
+        urlPreconnector?.invoke(url)
+    }
+
     fun withDiagnostics(context: DiagnosticContext): PlayerDataSource {
         fun scoped(factory: DataSource.Factory) = DataSource.Factory { DiagnosticDataSource(factory.createDataSource(), context) }
         return PlayerDataSource(scoped(ytDash), scoped(ytProgressive), scoped(ytLiveProgressive), scoped(live),
@@ -55,7 +69,9 @@ class PlayerDataSource private constructor(
             hlsFactory = { plan -> val original = vodHls(plan); HlsDataSourceFactory { type ->
                 DiagnosticDataSource(original.createDataSource(type), context, type)
             } },
-            hlsMediaFactory = { plan -> requireNotNull(vodHlsMedia(plan)) })
+            hlsMediaFactory = { plan -> requireNotNull(vodHlsMedia(plan)) },
+            headPrewarmer = headPrewarmer,
+            urlPreconnector = urlPreconnector)
     }
     fun manifest(plan: MediaRequestPlan?): DataSource.Factory =
         if (plan != null) manifestFactory?.invoke(plan) ?: live else live
@@ -71,6 +87,8 @@ class PlayerDataSource private constructor(
         subtitleFactory = { subtitle(it) },
         formatFactory = { formats, dash, cached, slow -> this.formats(formats, dash, cached, slow ?: listener) },
         hlsFactory = { vodHls(it) }, hlsMediaFactory = { requireNotNull(vodHlsMedia(it)) },
+        headPrewarmer = headPrewarmer,
+        urlPreconnector = urlPreconnector,
     )
     fun vodHls(plan: MediaRequestPlan?): HlsDataSourceFactory =
         if (plan != null) hlsFactory?.invoke(plan) ?: DefaultHlsDataSourceFactory(live)
@@ -86,6 +104,8 @@ class PlayerDataSource private constructor(
         private const val CACHE_DIR = "player"
         private const val CACHE_BYTES = 512L * 1024 * 1024
         private const val CACHE_SINK_FRAGMENT_BYTES = 2L * 1024 * 1024
+        private const val PREWARM_FIRST_VIDEO_BYTES = 256 * 1024
+        private const val PREWARM_FIRST_AUDIO_BYTES = 64 * 1024
         const val PROGRESSIVE_LOAD_INTERVAL_BYTES = 128 * 1024
 
         @Volatile
@@ -112,23 +132,100 @@ class PlayerDataSource private constructor(
             getCache(context)
         }
 
-        fun create(context: Context, http: OkHttpClient, plans: YoutubeMediaRequests? = null): PlayerDataSource {
-            val ytDashUpstream = youtubeFactory(http, range = true, rn = true).setMediaRequests(plans)
-            val ytProgressiveUpstream = youtubeFactory(http, range = false, rn = true).setMediaRequests(plans)
+        fun create(
+            context: Context,
+            http: OkHttpClient,
+            plans: YoutubeMediaRequests? = null,
+            bandwidthEstimate: (() -> Long)? = null,
+            dataSaver: (() -> Boolean)? = null,
+        ): PlayerDataSource {
+            val ytDashUpstream = youtubeFactory(http, range = true, rn = true, bandwidthEstimate, dataSaver).setMediaRequests(plans)
+            val ytProgressiveUpstream = youtubeFactory(http, range = false, rn = true, bandwidthEstimate, dataSaver).setMediaRequests(plans)
             val liveUpstream = youtubeFactory(http, range = false, rn = false).setMediaRequests(plans)
                 .setConnectTimeoutMs(30_000)
                 .setReadTimeoutMs(45_000)
+                .setOpenTimeoutMs(20_000L)
 
             val ytDash = maybeCache(context, ytDashUpstream)
             val ytProgressive = maybeCache(context, ytProgressiveUpstream)
             val manifests = VodManifestCache()
             val subtitles = SubtitleCache()
+            val initIndexCache = InitIndexCoalescingDataSource.HeadCache()
+            val headExecutor = Executors.newFixedThreadPool(2) { task ->
+                Thread(task, "dash-head-prewarm").apply { isDaemon = true }
+            }
+            val prewarm: (List<Format>) -> Unit = { candidates ->
+                val seenHosts = HashSet<String>(2)
+                for (format in candidates) {
+                    val host = runCatching { URI(format.url).host }.getOrNull()
+                    if (!host.isNullOrBlank() && seenHosts.add(host)) {
+                        NetworkPreconnector.preconnectHost(http, host)
+                    }
+                    val eligible = format.hasDashRanges &&
+                        format.initStart == 0 &&
+                        format.indexStart == format.initEnd + 1 &&
+                        format.indexEnd in 1 until InitIndexCoalescingDataSource.MAX_COALESCED_HEAD_BYTES &&
+                        format.requestPlan?.let { plans?.isCurrent(it) != false } ?: true
+                    if (!eligible) continue
+                    val key = YoutubePlaybackCacheKey.of(format)
+                    if (initIndexCache.get(key) != null) continue
+                    val totalHead = format.indexEnd + 1
+                    val saving = dataSaver?.invoke() == true
+                    val privateMode = MediaSession.privateBrowsing()
+                    val firstSegmentExtra = if (!saving && !privateMode) {
+                        if (format.audioOnly) PREWARM_FIRST_AUDIO_BYTES else PREWARM_FIRST_VIDEO_BYTES
+                    } else 0
+                    val resourceLen = format.requestPlan?.resourceLength?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                    val prewarmLen = minOf(resourceLen, totalHead.toLong() + firstSegmentExtra.toLong()).toInt()
+                    headExecutor.execute {
+                        if (initIndexCache.get(key) != null) return@execute
+                        if (format.requestPlan?.let { plans?.isCurrent(it) != false } == false) return@execute
+                        val rawUpstream = youtubeFactory(http, range = true, rn = false)
+                            .setMediaRequests(plans, format.requestPlan)
+                        // Write init + sidx + first segment through SimpleCache so ExoPlayer renders frame 1 from cache without a 2nd CDN RTT.
+                        val source = if (firstSegmentExtra > 0) {
+                            maybeCache(context, rawUpstream, CacheKeyFactory { key }).createDataSource()
+                        } else {
+                            rawUpstream.createDataSource()
+                        }
+                        try {
+                            val spec = DataSpec.Builder()
+                                .setUri(format.url)
+                                .setKey(key)
+                                .setPosition(0L)
+                                .setLength(prewarmLen.toLong())
+                                .setCustomData(PrefetchDeadline(SystemClock.elapsedRealtime() + 3_000L))
+                                .build()
+                            source.open(spec)
+                            val headBytes = ByteArray(totalHead)
+                            val scratch = ByteArray(16 * 1024)
+                            var readTotal = 0
+                            while (readTotal < prewarmLen) {
+                                val remaining = prewarmLen - readTotal
+                                val n = if (readTotal < totalHead) {
+                                    source.read(headBytes, readTotal, minOf(totalHead - readTotal, remaining))
+                                } else {
+                                    source.read(scratch, 0, minOf(scratch.size, remaining))
+                                }
+                                if (n == C.RESULT_END_OF_INPUT) break
+                                readTotal += n
+                            }
+                            if (readTotal >= totalHead && (format.requestPlan?.let { plans?.isCurrent(it) != false } ?: true)) {
+                                initIndexCache.put(key, headBytes, format.requestPlan?.expiresAtMillis ?: Long.MAX_VALUE)
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            runCatching { source.close() }
+                        }
+                    }
+                }
+            }
             return PlayerDataSource(
                 ytDash = ytDash,
                 ytProgressive = ytProgressive,
-                ytLiveProgressive = youtubeFactory(http, range = false, rn = true).setMediaRequests(plans),
+                ytLiveProgressive = youtubeFactory(http, range = false, rn = true).setMediaRequests(plans).setOpenTimeoutMs(20_000L),
                 live = liveUpstream,
-                manifestFactory = { plan -> youtubeFactory(http, range = false, rn = false).setMediaRequests(plans, plan) },
+                manifestFactory = { plan -> youtubeFactory(http, range = false, rn = false).setMediaRequests(plans, plan).setOpenTimeoutMs(20_000L) },
                 subtitleFactory = { plan ->
                     val upstream = youtubeFactory(http, range = false, rn = false).setMediaRequests(plans, plan)
                     val scope = SubtitleCache.scopeFor(plan?.session)
@@ -138,9 +235,14 @@ class PlayerDataSource private constructor(
                 },
                 formatFactory = { formats, dash, cached, slow ->
                     val byUrl = formats.associateBy { it.url }
-                    val upstream = youtubeFactory(http, range = dash, rn = false).setMediaRequests(plans)
+                    val httpUpstream = youtubeFactory(http, range = dash, rn = false, bandwidthEstimate, dataSaver).setMediaRequests(plans)
                         .setPlanResolver { url -> byUrl[url]?.requestPlan }
                         .setSlowInitialReadListener(slow.takeIf { dash })
+                    val upstream: DataSource.Factory = if (dash && cached) {
+                        DataSource.Factory {
+                            InitIndexCoalescingDataSource(httpUpstream.createDataSource(), byUrl, initIndexCache, plans)
+                        }
+                    } else httpUpstream
                     if (!cached) upstream else maybeCache(context, upstream, CacheKeyFactory { spec ->
                         byUrl[spec.uri.toString()]?.let(YoutubePlaybackCacheKey::of)
                             ?: VIDEO_PLAYBACK_CACHE_KEY.buildCacheKey(spec)
@@ -163,6 +265,13 @@ class PlayerDataSource private constructor(
                 hlsMediaFactory = { plan ->
                     hlsMediaCache(context, http, plans, plan).createDataSource() as CacheDataSource
                 },
+                headPrewarmer = prewarm,
+                urlPreconnector = { url ->
+                    val host = runCatching { URI(url).host }.getOrNull()
+                    if (!host.isNullOrBlank()) {
+                        NetworkPreconnector.preconnectHost(http, host)
+                    }
+                },
             )
         }
 
@@ -170,12 +279,18 @@ class PlayerDataSource private constructor(
             http: OkHttpClient,
             range: Boolean,
             rn: Boolean,
+            bandwidthEstimate: (() -> Long)? = null,
+            dataSaver: (() -> Boolean)? = null,
         ): YoutubeHttpDataSource.Factory =
             YoutubeHttpDataSource.Factory(http, Constants.userAgent())
                 .setConnectTimeoutMs(30_000)
                 .setReadTimeoutMs(30_000)
                 .setRangeParameterEnabled(range)
                 .setRnParameterEnabled(rn)
+                .setBandwidthEstimate(bandwidthEstimate)
+                .setDataSaver(dataSaver)
+
+        private val sha256 = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
         private fun hlsMediaCache(
             context: Context,
@@ -185,8 +300,8 @@ class PlayerDataSource private constructor(
         ): CacheDataSource.Factory {
             val upstream = youtubeFactory(http, range = false, rn = false).setMediaRequests(plans, plan)
             return maybeCache(context, upstream, CacheKeyFactory { spec ->
-                "hls:v1:" + MessageDigest.getInstance("SHA-256")
-                    .digest("${plan.session.key}:${spec.uri}".toByteArray()).hexString()
+                val digest = sha256.get()!!.apply { reset() }
+                "hls:v1:" + digest.digest("${plan.session.key}:${spec.uri}".toByteArray()).hexString()
             }) as CacheDataSource.Factory
         }
 

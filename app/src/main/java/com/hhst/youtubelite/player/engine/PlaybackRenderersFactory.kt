@@ -3,6 +3,7 @@
 package com.hhst.youtubelite.player.engine
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -15,13 +16,52 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Retains the platform decoder and Opus preroll while avoiding decode of whole old DASH chunks. */
 internal open class PlaybackRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            forceEnableMediaCodecAsynchronousQueueing()
+        }
+        setMediaCodecSelector { mimeType, secure, tunneling ->
+            MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling).map { codec ->
+                // Goldfish retains the previous crop and pixels after adaptive size changes.
+                if (mimeType == MimeTypes.VIDEO_H264 && codec.name == "c2.goldfish.h264.decoder") {
+                    MediaCodecInfo.newInstance(codec.name, codec.mimeType, codec.codecMimeType, codec.capabilities,
+                        codec.hardwareAccelerated, codec.softwareOnly, codec.vendor,
+                        /* forceDisableAdaptive= */ true, codec.secure)
+                } else codec
+            }
+        }
+    }
+
+    override fun buildVideoRenderers(
+        context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean, eventHandler: Handler, eventListener: VideoRendererEventListener,
+        allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>,
+    ) {
+        if (Build.HARDWARE !in setOf("ranchu", "goldfish") || extensionRendererMode != EXTENSION_RENDERER_MODE_OFF) {
+            super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+            return
+        }
+        out += GoldfishVideoRenderer(MediaCodecVideoRenderer.Builder(context)
+            .setCodecAdapterFactory(codecAdapterFactory)
+            .setMediaCodecSelector(mediaCodecSelector)
+            .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+            .setEnableDecoderFallback(enableDecoderFallback)
+            .setEventHandler(eventHandler)
+            .setEventListener(eventListener)
+            .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY))
+    }
+
     override fun buildAudioRenderers(
         context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
         enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: Handler,
@@ -30,6 +70,12 @@ internal open class PlaybackRenderersFactory(context: Context) : DefaultRenderer
         out += SeekAudioRenderer(context, codecAdapterFactory, mediaCodecSelector,
             enableDecoderFallback, eventHandler, eventListener, audioSink)
     }
+}
+
+private class GoldfishVideoRenderer(builder: MediaCodecVideoRenderer.Builder) : MediaCodecVideoRenderer(builder) {
+    // Keep Goldfish on Media3's placeholder-surface path during host handoffs.
+    override fun shouldUseDetachedSurface(codecInfo: MediaCodecInfo): Boolean =
+        codecInfo.name != "c2.goldfish.h264.decoder" && super.shouldUseDetachedSurface(codecInfo)
 }
 
 private class SeekAudioRenderer(

@@ -8,8 +8,10 @@ import androidx.room.Room
 import com.hhst.youtubelite.cast.CastController
 import com.hhst.youtubelite.cast.DlnaController
 import com.hhst.youtubelite.diagnostics.DiagnosticNetwork
+import com.hhst.youtubelite.core.CachingDns
 import com.hhst.youtubelite.core.HapticsController
 import com.hhst.youtubelite.core.PipSupport
+import com.hhst.youtubelite.core.YoutubeResponseCompression
 import com.hhst.youtubelite.core.JsonCache
 import com.hhst.youtubelite.core.PreferenceJsonCache
 import com.hhst.youtubelite.downloader.core.DownloadCoordinator
@@ -74,17 +76,22 @@ import com.hhst.youtubelite.extractor.YoutubeMediaRequests
 import com.hhst.youtubelite.extractor.YoutubeSessionProvider
 import com.hhst.youtubelite.player.PlayerViewModel
 import com.hhst.youtubelite.player.datasource.MediaSourceResolver
+import com.hhst.youtubelite.player.datasource.PersistedBandwidthStore
 import com.hhst.youtubelite.player.datasource.PlaybackStartup
 import com.hhst.youtubelite.player.datasource.PlayerDataSource
 import com.hhst.youtubelite.player.engine.PlaybackApi
 import com.hhst.youtubelite.player.engine.PlaybackEngine
 import com.hhst.youtubelite.player.engine.PlaybackNotificationController
+import com.hhst.youtubelite.player.engine.WatchNextVideoPrewarmer
 import com.hhst.youtubelite.player.QueueRepository
 import com.hhst.youtubelite.player.service.ServiceNotificationController
 import com.hhst.youtubelite.player.sponsor.SponsorBlockManager
 import com.hhst.youtubelite.player.surface.MiniPlayerStore
 import com.hhst.youtubelite.core.PreferenceStore
+import com.hhst.youtubelite.extension.PreferenceKeys
 import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.bind
@@ -110,11 +117,25 @@ val appModule = module {
         }
     }
     single {
-        DiagnosticNetwork.install(OkHttpClient.Builder())
+        CachingDns().also { dns ->
+            dns.bindNetworkCallbacks(androidContext())
+            DiagnosticNetwork.bindConnectObserver { address, succeeded ->
+                if (succeeded) dns.reportConnectSuccess(address) else dns.reportConnectFailure(address)
+            }
+        }
+    }
+    single {
+        YoutubeResponseCompression.install(DiagnosticNetwork.install(OkHttpClient.Builder())
+            .dns(get<CachingDns>())
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 12
+            })
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+            .build())
     }
     single { PreferenceStore.app(androidContext()) }
     single<JsonCache> { PreferenceJsonCache(PreferenceStore.of(androidContext(), "media-cache")) }
@@ -221,9 +242,21 @@ val appModule = module {
         )
     }
 
-    single { PlayerDataSource.create(androidContext(), get<OkHttpClient>(), get()) }
+    single { PersistedBandwidthStore(get()) }
+    single<DefaultBandwidthMeter> { get<PersistedBandwidthStore>().createMeter(androidContext()) }
     single {
-        val meter = DefaultBandwidthMeter.getSingletonInstance(androidContext())
+        val meter = get<DefaultBandwidthMeter>()
+        val prefs = get<ExtensionManager>()
+        PlayerDataSource.create(
+            androidContext(),
+            get<OkHttpClient>(),
+            get(),
+            bandwidthEstimate = { meter.bitrateEstimate },
+            dataSaver = { prefs.isEnabled(PreferenceKeys.DATA_SAVER) },
+        )
+    }
+    single {
+        val meter = get<DefaultBandwidthMeter>()
         MediaSourceResolver(get<PlayerDataSource>(), startupBandwidth = { meter.bitrateEstimate },
             startupVideoSupport = PlaybackStartup.videoSupport(androidContext()))
     }
@@ -236,10 +269,13 @@ val appModule = module {
         }
     }
     single {
+        val meter = get<DefaultBandwidthMeter>()
         com.hhst.youtubelite.shorts.data.ShortsMediaPreloader(
             androidContext(), get(), get<PlayerDataSource>(), get<com.hhst.youtubelite.extension.ExtensionManager>(),
-            demandFor = { id -> get<PlaybackApi>().prefetchDemand(id) })
+            demandFor = { id -> get<PlaybackApi>().prefetchDemand(id) },
+            bandwidthEstimate = { meter.bitrateEstimate })
     }
+    single { WatchNextVideoPrewarmer(androidContext(), get(), get<PlayerDataSource>(), get()) }
     single<PlaybackApi> {
         PlaybackEngine(
             context = androidContext(),
@@ -250,6 +286,7 @@ val appModule = module {
             sponsorBlock = get(),
             titleFetcher = get(),
             remoteResumePosition = com.hhst.youtubelite.data.media.MediaResumePosition(get(), get())::load,
+            bandwidthMeter = get<DefaultBandwidthMeter>(),
         ).also { engine ->
             engine.notificationController = get()
         }
@@ -279,6 +316,7 @@ val appModule = module {
                 else get<com.hhst.youtubelite.data.media.ContentRepositories>().watch.watch(id).related
                 .firstOrNull { it.id != id }?.id },
             reporting = get(),
+            watchNextPrewarmer = get(),
         )
     }
 

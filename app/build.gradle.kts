@@ -32,8 +32,8 @@ android {
         applicationId = "takeru94.litetube"
         minSdk = 24
         targetSdk = 36
-        versionCode = 420
-        versionName = "4.2.0"
+        versionCode = 421
+        versionName = "4.2.1"
         buildConfigField("String", "DIAGNOSTIC_BUILD_ID", "\"$diagnosticBuildId\"")
         buildConfigField("String", "DIAGNOSTIC_DEPENDENCIES", "\"Media3=${libs.versions.media3.get()};OkHttp=${libs.versions.okhttp.get()};kotlinx-serialization=${libs.versions.kotlinxSerialization.get()};UPnPCast=${libs.versions.upnpcast.get()};MSC=${libs.versions.msc.get()}\"")
         testInstrumentationRunner = "com.hhst.youtubelite.ContentTestRunner"
@@ -195,6 +195,8 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
     implementation(libs.okhttp)
+    implementation(libs.okhttp.brotli)
+    implementation(libs.androidx.profileinstaller)
     // Network reads stay in the bounded, allowlisted thumbnail transport.
     implementation(libs.coil.core)
     implementation(libs.kotlinx.serialization.json)

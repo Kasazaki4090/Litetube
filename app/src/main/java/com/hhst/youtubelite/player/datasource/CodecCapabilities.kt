@@ -18,6 +18,17 @@ object CodecCapabilities {
     private val cache = HashMap<String, List<Decoder>?>()
     private var testDecoders: Map<String, List<Decoder>?>? = null
 
+    /** Pre-populates MediaCodecInfo cache off the main thread so first playback selection has 0 IPC stall. */
+    fun warm() {
+        listOf(
+            MimeTypes.VIDEO_H264,
+            MimeTypes.VIDEO_VP9,
+            MimeTypes.VIDEO_AV1,
+            MimeTypes.AUDIO_AAC,
+            MimeTypes.AUDIO_OPUS,
+        ).forEach(::decoders)
+    }
+
     fun isDecodable(format: Format): Boolean {
         if (format.audioOnly) return true
         val codec = format.codec?.lowercase()

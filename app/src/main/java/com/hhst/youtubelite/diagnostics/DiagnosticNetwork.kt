@@ -25,6 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 object DiagnosticNetwork {
     data class Policy(val acceptedStatuses: Set<Int> = emptySet())
     private val active = ConcurrentHashMap<Call, Trace>()
+    @Volatile
+    private var connectObserver: ((InetAddress, Boolean) -> Unit)? = null
+
+    fun bindConnectObserver(observer: ((InetAddress, Boolean) -> Unit)?) {
+        connectObserver = observer
+    }
     fun install(builder: OkHttpClient.Builder): OkHttpClient.Builder = builder
         .eventListenerFactory { call -> Trace(call).also { active[call] = it }.listener }
         .addInterceptor(Interceptor { chain ->
@@ -156,6 +162,7 @@ object DiagnosticNetwork {
                 connectAt = SystemClock.elapsedRealtime(); phase("connect_start", mapOf("proxy_type" to proxy.type().name))
             }
             override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
+                inetSocketAddress.address?.let { connectObserver?.invoke(it, true) }
                 val duration = connectAt?.let { SystemClock.elapsedRealtime() - it }
                 phase("connect_end", mapOf("protocol" to protocol?.toString(), "connect_ms" to duration))
                 if (duration != null && duration >= 3_000) AppLog.event(AppLog.Category.NETWORK, "request.slow_connect",
@@ -166,6 +173,7 @@ object DiagnosticNetwork {
                 mapOf("tls_version" to handshake?.tlsVersion?.javaName, "tls_ms" to tlsAt?.let { SystemClock.elapsedRealtime() - it }))
             override fun requestHeadersEnd(call: Call, request: Request) { requestSentAt = SystemClock.elapsedRealtime(); phase("request_sent") }
             override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) {
+                inetSocketAddress.address?.let { connectObserver?.invoke(it, false) }
                 AppLog.event(AppLog.Category.NETWORK, "request.connection_attempt_failed", state() +
                     mapOf("proxy_type" to proxy.type().name, "connect_ms" to connectAt?.let { SystemClock.elapsedRealtime() - it }),
                     ioe, context = context, level = DiagnosticLevel.WARN)

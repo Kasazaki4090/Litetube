@@ -91,6 +91,8 @@ class MediaRequestPlan(
     val resourceLength: Long = -1,
     val expiresAtMillis: Long = Long.MAX_VALUE,
     availableAfterMillis: Long = 0,
+    val chunkLimit: Long = DEFAULT_CHUNK_LIMIT,
+    val initialChunkLimit: Long = DEFAULT_INITIAL_CHUNK_LIMIT,
 ) {
     val availableAtNanos: Long = if (availableAfterMillis > 0)
         System.nanoTime() + availableAfterMillis.coerceAtMost(30_000) * 1_000_000 else 0
@@ -99,7 +101,14 @@ class MediaRequestPlan(
         "Origin" to "https://www.youtube.com",
         "Referer" to "https://www.youtube.com/",
     )
-    val chunkLimit: Long = 10L * 1024 * 1024
+
+    companion object {
+        const val DEFAULT_CHUNK_LIMIT = 6L * 1024 * 1024
+        const val STEADY_NORMAL_CHUNK_LIMIT = 4L * 1024 * 1024
+        const val DEFAULT_INITIAL_CHUNK_LIMIT = 512L * 1024
+        const val AUDIO_CHUNK_LIMIT = 1024L * 1024
+        const val AUDIO_INITIAL_CHUNK_LIMIT = 256L * 1024
+    }
 
     fun cookies(url: String): String {
         val uri = URI.create(url)

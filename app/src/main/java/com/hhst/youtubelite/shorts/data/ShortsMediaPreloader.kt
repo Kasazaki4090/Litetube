@@ -3,6 +3,7 @@
 package com.hhst.youtubelite.shorts.data
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.SystemClock
 import androidx.media3.common.C
@@ -29,6 +30,8 @@ import com.hhst.youtubelite.player.datasource.PlaybackStartup
 import com.hhst.youtubelite.player.datasource.PlayerDataSource
 import com.hhst.youtubelite.player.datasource.PrefetchDeadline
 import com.hhst.youtubelite.player.datasource.StreamSelection
+import com.hhst.youtubelite.player.engine.AdaptiveQualityPolicy
+import com.hhst.youtubelite.player.engine.PlaybackViewport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +41,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
@@ -57,6 +61,7 @@ class ShortsMediaPreloader(
     private val dataSources: PlayerDataSource,
     private val prefs: ExtensionManager? = null,
     private val demandFor: (String) -> PlaybackDemand? = { null },
+    private val bandwidthEstimate: () -> Long = { DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate },
 ) : ShortsPreloader {
     /** One audio head and one video head may overlap; retargets share this bound. */
     private val networkPermit = Semaphore(2)
@@ -107,9 +112,28 @@ class ShortsMediaPreloader(
     /** Bytes this session's prefetch wrote for [videoId]; telemetry uses it to tell a prefetch hit from a cold start. */
     fun prefetchedBytes(videoId: String): Long = synchronized(lock) { warmed[videoId] ?: 0L }
 
+    private fun isMeteredNetwork(): Boolean {
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+        return runCatching { cm?.isActiveNetworkMetered == true }.getOrDefault(false)
+    }
+
+    private fun defaultShortsMaxHeight(): Int {
+        val metrics = context.resources.displayMetrics
+        val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
+        val displayCap = AdaptiveQualityPolicy.displayHeightCap(shortSide)
+        return AdaptiveQualityPolicy.maxAutoVideoHeight(
+            metered = isMeteredNetwork(),
+            dataSaver = false,
+            viewport = PlaybackViewport.SHORTS,
+            displayMaxHeight = displayCap,
+        )
+    }
+
     private suspend fun run(videoId: String, demand: PlaybackDemand?) {
         val session = MediaSession.snapshot().generation
         if (MediaSession.privateBrowsing() || prefs?.isEnabled(PreferenceKeys.DATA_SAVER) == true) return
+        // Debounce rapid Shorts flings so skipped cards never spend bandwidth.
+        delay(FLING_DEBOUNCE_MS)
         coroutineContext.ensureActive()
         val preparation = extractor.prefetch(videoId, demand)
         try {
@@ -163,12 +187,11 @@ class ShortsMediaPreloader(
     }
 
     private suspend fun cacheFormatHeads(videoId: String, formats: List<Format>, deadline: Long, checkActive: () -> Unit): Long = coroutineScope {
-        // pickFormats selects at most one audio/video rendition. Separate per-format
-        // budgets preserve the 4 MiB total without making video wait for audio's RTT.
+        val perFormatBudget = if (isMeteredNetwork()) METERED_PER_FORMAT_BUDGET_BYTES else PER_FORMAT_BUDGET_BYTES
         formats.take(2).map { format ->
             async {
                 networkPermit.withPermit {
-                    runInterruptible { head(videoId, format, PER_FORMAT_BUDGET_BYTES, deadline, checkActive) }
+                    runInterruptible { head(videoId, format, perFormatBudget, deadline, checkActive) }
                 }
             }
         }.awaitAll().sum()
@@ -199,16 +222,15 @@ class ShortsMediaPreloader(
             ?: run { skip(videoId, "master_unparsed"); return 0 }
         // Use playback's decoder-aware selector and shared bandwidth estimate. Highest height /
         // bitrate alone can warm another codec or frame rate, leaving the first frame cold.
-        val maxHeight = demand?.height?.takeIf { it > 0 } ?: Int.MAX_VALUE
-        val parameters = TrackSelectionParameters.Builder(context).apply {
-            if (maxHeight != Int.MAX_VALUE) {
-                setMinVideoSize(0, maxHeight)
-                setMaxVideoSize(Int.MAX_VALUE, maxHeight)
-            }
+        val requestedHeight = demand?.height?.takeIf { it > 0 }
+        val maxHeight = requestedHeight ?: defaultShortsMaxHeight()
+        val parameters = TrackSelectionParameters.Builder().apply {
+            if (requestedHeight != null) setMinVideoSize(0, requestedHeight)
+            if (maxHeight != Int.MAX_VALUE) setMaxVideoSize(Int.MAX_VALUE, maxHeight)
         }.build()
         val variant = pickHlsVariant(multivariant.variants, maxHeight) { formats ->
             PlaybackStartup.selectFormat(formats,
-                DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate,
+                bandwidthEstimate(),
                 parameters, PlaybackStartup.videoSupport(context))
         }
             ?: run { skip(videoId, "no_variant", mapOf("variants" to multivariant.variants.size)); return 0 }
@@ -231,7 +253,7 @@ class ShortsMediaPreloader(
             if (MediaSession.privateBrowsing() || MediaSession.snapshot().generation != session) return 0
             val playlist = parser.parse(Uri.parse(mediaUrl), media.inputStream()) as? HlsMediaPlaylist
                 ?: run { skip(videoId, "media_unparsed"); return 0 }
-            var remaining = TOTAL_BUDGET_BYTES
+            var remaining = if (isMeteredNetwork()) METERED_TOTAL_BUDGET_BYTES else TOTAL_BUDGET_BYTES
             var cached = 0L
             val mediaDeadline = SystemClock.elapsedRealtime() + WARM_TIME_MS
             val segments = playlist.segments.take(HLS_MAX_SEGMENTS)
@@ -257,12 +279,13 @@ class ShortsMediaPreloader(
         if (candidates.none { it.hasDashRanges }) return emptyList()
         val videos = StreamSelection.preferPlayable(candidates.filter { it.videoOnly && it.hasDashRanges }, false)
         val audios = StreamSelection.preferPlayable(
-            StreamSelection.audioCandidates(candidates.filter { it.audioOnly && it.hasDashRanges }), false)
+            StreamSelection.audioCandidates(candidates.filter { it.audioOnly && it.hasDashRanges }, demand?.audioTrack), false)
         val pool = StreamSelection.filterBest(videos)
-        val parameters = TrackSelectionParameters.Builder(context).apply {
-            demand?.height?.takeIf { it > 0 }?.let {
-                setMinVideoSize(0, it); setMaxVideoSize(Int.MAX_VALUE, it)
-            }
+        val requestedHeight = demand?.height?.takeIf { it > 0 }
+        val maxHeight = requestedHeight ?: defaultShortsMaxHeight()
+        val parameters = TrackSelectionParameters.Builder().apply {
+            if (requestedHeight != null) setMinVideoSize(0, requestedHeight)
+            if (maxHeight != Int.MAX_VALUE) setMaxVideoSize(Int.MAX_VALUE, maxHeight)
         }.build()
         // Auto playback is no longer capped at 480p. Use its bandwidth/decoder-aware choice
         // here as well, otherwise all the warmed bytes can belong to an unused rendition.
@@ -275,7 +298,7 @@ class ShortsMediaPreloader(
                 .build()
         }
         val selected = PlaybackStartup.selectFormat(mediaFormats,
-            DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate,
+            bandwidthEstimate(),
             parameters, PlaybackStartup.videoSupport(context))
         val video = selected?.let { pool.getOrNull(mediaFormats.indexOf(it)) }
         val audio = audios.maxByOrNull { it.bitrate }
@@ -371,8 +394,11 @@ class ShortsMediaPreloader(
         const val WARM_TIME_MS = 2000L
         /** Playlist documents are not optional, so they get a wider bound than the media bytes. */
         const val PLAYLIST_TIME_MS = 4000L
-        const val TOTAL_BUDGET_BYTES = 4L * 1024 * 1024
-        const val PER_FORMAT_BUDGET_BYTES = 2L * 1024 * 1024
+        const val TOTAL_BUDGET_BYTES = 1024L * 1024
+        const val PER_FORMAT_BUDGET_BYTES = 512L * 1024
+        const val METERED_TOTAL_BUDGET_BYTES = 256L * 1024
+        const val METERED_PER_FORMAT_BUDGET_BYTES = 192L * 1024
+        const val FLING_DEBOUNCE_MS = 500L
         /** Check the time budget and foreground handover after each read on the same connection. */
         const val PREFETCH_READ_BYTES = 32 * 1024
         const val DEFAULT_MEDIA_BYTES = 256L * 1024

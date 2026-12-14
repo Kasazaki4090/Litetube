@@ -9,8 +9,12 @@ import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.hhst.youtubelite.data.media.ContentRepositories
+import com.hhst.youtubelite.extractor.Promise
+import com.hhst.youtubelite.player.engine.PlaybackApi
 import com.hhst.youtubelite.search.SearchResultsActivity
 import com.hhst.youtubelite.R
+import kotlinx.coroutines.launch
+import org.koin.core.context.GlobalContext
 
 abstract class NativeActivity : ComponentActivity() {
     companion object {
@@ -103,6 +107,16 @@ abstract class NativeActivity : ComponentActivity() {
         val internal = intent.component?.packageName == packageName
         val watch = intent.component?.className == com.hhst.youtubelite.watch.WatchActivity::class.java.name
         val sheet = intent.component?.className == com.hhst.youtubelite.downloader.ui.DownloadSheetActivity::class.java.name
+        if (watch && !ContentRepositories.fixtures(intent)) {
+            intent.getStringExtra(com.hhst.youtubelite.watch.WatchActivity.EXTRA_VIDEO_ID)?.takeIf(String::isNotBlank)?.let { videoId ->
+                GlobalContext.getOrNull()?.let { koin ->
+                    koin.getOrNull<PlaybackApi>()?.preparePlayback(videoId)
+                    Promise.DEFAULT_SCOPE.launch {
+                        runCatching { koin.getOrNull<ContentRepositories>()?.watch?.watch(videoId) }
+                    }
+                }
+            }
+        }
         if (watch && this is com.hhst.youtubelite.watch.WatchActivity) {
             // Selecting another recommendation keeps the same watch host and
             // its browse destination; the watch page is never its own backdrop.

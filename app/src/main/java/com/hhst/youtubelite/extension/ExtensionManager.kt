@@ -39,6 +39,9 @@ class ExtensionManager(private val store: PrefStore) {
         return store.getBool(pref, default)
     }
 
+    fun cellularMaxAutoHeight(): Int =
+        store.getLong(prefKey(PreferenceKeys.CELLULAR_MAX_AUTO_HEIGHT), 720L).toInt()
+
     fun setEnabled(key: String, enabled: Boolean) {
         val pref = prefKey(key)
         val default = PreferenceKeys.DEFAULTS[key] == true

@@ -223,6 +223,15 @@ class WatchActivity : com.hhst.youtubelite.player.PlaybackActivity(), com.hhst.y
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 try {
+                    inPip.collect { pip -> playerViewModel.setPipActive(pip) }
+                } finally {
+                    playerViewModel.setPipActive(false)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
                     kotlinx.coroutines.flow.combine(watchViewModel.uiState, playerViewModel.uiState,
                         com.hhst.youtubelite.data.media.MediaSession.changes, inPip) { watch, player, _, pip ->
                         val session = com.hhst.youtubelite.data.media.MediaSession.snapshot()

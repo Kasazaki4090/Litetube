@@ -20,6 +20,7 @@ object PreferenceKeys {
     const val ENABLE_PIP = "enable_pip"
     const val ENABLE_IN_APP_MINI_PLAYER = "enable_in_app_mini_player"
     const val DATA_SAVER = "data_saver"
+    const val CELLULAR_MAX_AUTO_HEIGHT = "cellular_max_auto_height"
 
     const val SKIP_SPONSORS = "skip_sponsors"
     const val SKIP_SELF_PROMO = "skip_self_promo"

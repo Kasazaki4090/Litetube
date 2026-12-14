@@ -29,7 +29,9 @@ import com.hhst.youtubelite.player.engine.PlaybackApi
 import com.hhst.youtubelite.player.engine.CastSource
 import com.hhst.youtubelite.player.engine.PlaybackDiagnostics
 import com.hhst.youtubelite.player.engine.PlaybackSnapshot
+import com.hhst.youtubelite.player.engine.PlaybackViewport
 import com.hhst.youtubelite.player.engine.SubtitleTrack
+import com.hhst.youtubelite.player.engine.WatchNextVideoPrewarmer
 import com.hhst.youtubelite.player.service.PlaybackCommandRouter
 import com.hhst.youtubelite.player.sponsor.SponsorBlockManager
 import com.hhst.youtubelite.player.surface.GestureMath.GestureZone
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -161,10 +164,12 @@ class PlayerViewModel(
     private val nextVideo: (suspend (String) -> String?)? = null,
     private val reporting: com.hhst.youtubelite.data.media.PlaybackWatchReporting? = null,
     private val identityChanges: Flow<Long> = com.hhst.youtubelite.data.media.MediaSession.changes.map { it.generation },
+    private val watchNextPrewarmer: WatchNextVideoPrewarmer? = null,
 ) : ViewModel(), PlayerPlaybackActions {
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+    private val pipActive = MutableStateFlow(false)
 
     // Position lives outside [PlayerUiState] so the ~4 Hz snapshot tick
     // recomposes only the time readouts, not the whole surface tree.
@@ -288,6 +293,21 @@ class PlayerViewModel(
         engine.onWatchBoundary = { state, position ->
             reporting?.finishPlayback(com.hhst.youtubelite.data.media.PlaybackSample(state.videoId, position,
                 state.durationMs, state.isPlaying, state.discontinuityEpoch))
+        }
+        viewModelScope.launch {
+            combine(
+                _uiState.map { it.fullscreen to it.mini }.distinctUntilChanged(),
+                pipActive,
+            ) { (fullscreen, mini), pip ->
+                when {
+                    pip -> PlaybackViewport.PIP
+                    fullscreen -> PlaybackViewport.FULLSCREEN
+                    mini -> PlaybackViewport.MINI
+                    else -> PlaybackViewport.PORTRAIT
+                }
+            }.distinctUntilChanged().collect { viewport ->
+                engine.setAutoViewport(viewport)
+            }
         }
         viewModelScope.launch {
             queue.state.collect { q ->
@@ -479,6 +499,7 @@ class PlayerViewModel(
         }
         maybeSyncQueue(s)
         maybePrefetchRelated(s)
+        maybePrewarmNextWatchVideo(s)
     }
 
     private fun maybeSyncQueue(s: PlaybackSnapshot) {
@@ -538,6 +559,10 @@ class PlayerViewModel(
     }
 
     fun setVideoVisible(visible: Boolean) = engine.setVideoVisible(visible)
+
+    fun setPipActive(active: Boolean) {
+        pipActive.value = active
+    }
 
     fun onShortsOpened() {
         mediaKind = MediaKind.SHORTS
@@ -659,6 +684,7 @@ class PlayerViewModel(
     }
 
     private fun stopAndHide(pausePlayback: Boolean = true) {
+        watchNextPrewarmer?.cancel()
         playbackRequestSeq++
         autoplayRequestId.incrementAndGet()
         fullscreenState.clearAutoEntry()
@@ -1561,6 +1587,35 @@ class PlayerViewModel(
     /** Explicit PiP headphone action; applies to this background session only. */
     var audioOnlyBackground: Boolean = false
         private set
+
+    private fun maybePrewarmNextWatchVideo(s: PlaybackSnapshot, positionMs: Long = s.positionMs) {
+        val prewarmer = watchNextPrewarmer ?: return
+        val currentState = _uiState.value
+        if (mediaKind != MediaKind.WATCH) return
+        if (!s.isPlaying || !s.prepared || s.isLive ||
+            s.durationMs < WatchNextVideoPrewarmer.MIN_DURATION_MS
+        ) return
+        val remaining = s.durationMs - positionMs
+        if (remaining !in 1_000L..WatchNextVideoPrewarmer.LEAD_WINDOW_MS) return
+        val currentId = s.videoId ?: return
+        val loop = currentState.loopMode
+        if (loop == LoopMode.LOOP_ONE || loop == LoopMode.PAUSE_AT_END || loop == LoopMode.QUEUE_RANDOM) return
+        val queueContext = queueActive() && currentInQueue()
+        val addIntent = !queueContext && queueActive() && queuedDuringPlaybackVideoId == currentId
+        val nextId = when {
+            queueContext || addIntent -> queue.nextStrict(currentId)?.videoId
+            playlistActive && playlistItems.any { it.videoId == currentId } -> playlistNeighbor(1)?.videoId
+            loop == LoopMode.QUEUE_NEXT -> relatedNext?.takeIf { it.first == currentId }?.second
+            else -> null
+        }
+        if (nextId.isNullOrBlank() || nextId == currentId) return
+        val demand = engine.prefetchDemand(nextId) ?: return
+        prewarmer.prewarm(
+            videoId = nextId,
+            demand = demand,
+            preferredQuality = currentState.qualityLabel,
+        )
+    }
 
     fun playAudioOnlyInBackground() {
         audioOnlyBackground = true

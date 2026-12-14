@@ -21,13 +21,21 @@ class YoutubeMediaRequests(
     private val current: (YoutubeWebSession) -> Boolean,
     private val diagnostics: ExtractionDiagnostics,
     private val invalidationReason: (YoutubeWebSession) -> String? = { "unknown" },
+    private val subscribeInvalidation: ((() -> Unit) -> (() -> Unit))? = null,
 ) {
     // Issued CDN URLs survive page-configuration refreshes; only account or route changes end a read.
-    constructor(sessions: YoutubeSessionProvider, diagnostics: ExtractionDiagnostics) : this(sessions::isMediaCurrent, diagnostics, sessions::mediaInvalidationReason)
+    constructor(sessions: YoutubeSessionProvider, diagnostics: ExtractionDiagnostics) : this(
+        sessions::isMediaCurrent,
+        diagnostics,
+        sessions::mediaInvalidationReason,
+        sessions::subscribeInvalidation,
+    )
     private val plans = LinkedHashMap<String, MediaRequestPlan>(128, .75f, true)
     private val post = LinkedHashSet<String>()
-    private val cancellation = Executors.newSingleThreadScheduledExecutor {
-        Thread(it, "youtube-media-cancellation").apply { isDaemon = true }
+    private val cancellation by lazy {
+        Executors.newSingleThreadScheduledExecutor {
+            Thread(it, "youtube-media-cancellation").apply { isDaemon = true }
+        }
     }
 
     @Synchronized fun register(url: String, plan: MediaRequestPlan) {
@@ -40,18 +48,23 @@ class YoutubeMediaRequests(
     private fun normalized(url: String) = url.toHttpUrl().newBuilder().removeAllQueryParameters("range").removeAllQueryParameters("rn").build().toString()
 
     fun build(url: String, plan: MediaRequestPlan, position: Long = 0, length: Long = -1,
-              extraHeaders: Map<String, String> = emptyMap(), range: MediaRange = plan.range): okhttp3.Request {
+              extraHeaders: Map<String, String> = emptyMap(), range: MediaRange = plan.range,
+              allowGzip: Boolean = false, chunkLimit: Long = plan.chunkLimit): Request {
         if (!current(plan.session)) throw IOException("MEDIA_SESSION_CHANGED")
         if (plan.expiresAtMillis <= System.currentTimeMillis()) throw IOException("MEDIA_URL_EXPIRED")
         if (position < 0 || length == 0L) throw IOException("MEDIA_RANGE_INVALID")
-        var limit = if (length < 0) plan.chunkLimit else minOf(length, plan.chunkLimit)
+        val effectiveLimit = chunkLimit.coerceAtLeast(1L)
+        var limit = if (length < 0) effectiveLimit else minOf(length, effectiveLimit)
         if (plan.resourceLength > 0) limit = minOf(limit, (plan.resourceLength - position).coerceAtLeast(0))
         if (range != MediaRange.NONE && limit <= 0) throw IOException("MEDIA_READ_POSITION_OUT_OF_RANGE")
-        val builder = okhttp3.Request.Builder().url(url).tag(MediaRequestPlan::class.java, plan)
+        val builder = Request.Builder().url(url).tag(MediaRequestPlan::class.java, plan)
         plan.headers.forEach { (name, value) -> builder.header(name, value) }
-        extraHeaders.filterKeys { it.lowercase() !in setOf("authorization", "cookie", "user-agent", "range") }
+        extraHeaders.filterKeys { it.lowercase() !in setOf("authorization", "cookie", "user-agent", "range", "accept-encoding") }
             .forEach { (name, value) -> builder.header(name, value) }
-        builder.header("User-Agent", plan.userAgent).header("Accept-Encoding", "identity")
+        builder.header("User-Agent", plan.userAgent)
+        // Byte-ranged streams need identity encoding; whole-document manifests omit Accept-Encoding so OkHttp negotiates gzip.
+        val requestGzip = allowGzip && range == MediaRange.NONE && plan.range == MediaRange.NONE
+        if (!requestGzip) builder.header("Accept-Encoding", "identity")
         val cookies = plan.cookies(url)
         if (cookies.isNotEmpty()) builder.header("Cookie", cookies)
         if (range != MediaRange.NONE && limit > 0) {
@@ -131,14 +144,33 @@ class YoutubeMediaRequests(
         val body = response.body ?: return@Interceptor response
         if (compatibilityPost) synchronized(this) { post.add(normalized(initial.url.toString())) }
         val changed = AtomicBoolean()
-        val abort = cancellation.scheduleAtFixedRate({
-            if (!current(plan.session)) { sessionChanged(); changed.set(true); chain.call().cancel() }
-        }, 100, 100, TimeUnit.MILLISECONDS)
+        val cancelCheck: () -> Unit = {
+            if (!current(plan.session)) {
+                sessionChanged()
+                changed.set(true)
+                chain.call().cancel()
+            }
+        }
+        val unregister: () -> Unit = subscribeInvalidation?.invoke(cancelCheck) ?: run {
+            val task = cancellation.scheduleAtFixedRate(cancelCheck, 100, 100, TimeUnit.MILLISECONDS)
+            val cleanup: () -> Unit = { task.cancel(false) }
+            cleanup
+        }
         val guarded = object : ResponseBody() {
             private val input = object : ForwardingSource(body.source()) {
                 private var received = 0L
+                private var lastCheckNanos = System.nanoTime()
                 override fun read(sink: Buffer, byteCount: Long): Long {
                     if (changed.get()) throw sessionChanged()
+                    val now = System.nanoTime()
+                    if (now - lastCheckNanos >= 500_000_000L) {
+                        lastCheckNanos = now
+                        if (!current(plan.session)) {
+                            changed.set(true)
+                            chain.call().cancel()
+                            throw sessionChanged()
+                        }
+                    }
                     val count = try { super.read(sink, byteCount) } catch (failure: IOException) {
                         if (changed.get()) throw sessionChanged().apply { initCause(failure) }
                         throw failure
@@ -152,7 +184,7 @@ class YoutubeMediaRequests(
                     }
                     return count
                 }
-                override fun close() { try { super.close() } finally { abort.cancel(false) } }
+                override fun close() { try { super.close() } finally { unregister() } }
             }.buffer()
             override fun contentType() = body.contentType()
             override fun contentLength() = body.contentLength()

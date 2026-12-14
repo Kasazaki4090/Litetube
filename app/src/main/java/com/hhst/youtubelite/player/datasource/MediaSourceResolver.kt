@@ -304,14 +304,11 @@ class MediaSourceResolver(
         excludeClient: String?,
         meta: MediaMetadata,
     ): Resolved {
+        val liveConfig = buildLiveConfiguration()
         val liveItem = { url: String ->
             MediaItem.Builder()
                 .setUri(url)
-                .setLiveConfiguration(
-                    MediaItem.LiveConfiguration.Builder()
-                        .setTargetOffsetMs(LIVE_TARGET_OFFSET_MS)
-                        .build(),
-                )
+                .setLiveConfiguration(liveConfig)
                 .setMediaMetadata(meta)
                 .build()
         }
@@ -319,6 +316,7 @@ class MediaSourceResolver(
         stream.dashUrl?.takeIf {
             it.isNotBlank() && (excludeClient == null || stream.dashRequestPlan?.client?.clientName != excludeClient)
         }?.let { url ->
+            dataSources.preconnectUrl(url)
             val factory = DashMediaSource.Factory(
                 DefaultDashChunkSource.Factory(dataSources.manifest(stream.dashRequestPlan)),
                 dataSources.manifest(stream.dashRequestPlan),
@@ -332,6 +330,7 @@ class MediaSourceResolver(
         stream.hlsUrl?.takeIf {
             it.isNotBlank() && (excludeClient == null || stream.hlsRequestPlan?.client?.clientName != excludeClient)
         }?.let { url ->
+            dataSources.preconnectUrl(url)
             val factory = HlsMediaSource.Factory(dataSources.manifest(stream.hlsRequestPlan))
                 .setLoadErrorHandlingPolicy(PlaybackLoadErrorPolicy())
                 .setAllowChunklessPreparation(true)
@@ -494,7 +493,20 @@ class MediaSourceResolver(
         }
     }
 
-    private companion object {
-        const val LIVE_TARGET_OFFSET_MS = 20_000L
+    internal companion object {
+        const val LIVE_TARGET_OFFSET_MS = 5_000L
+        const val LIVE_MIN_OFFSET_MS = 3_000L
+        const val LIVE_MAX_OFFSET_MS = 12_000L
+        const val LIVE_MIN_PLAYBACK_SPEED = 0.97f
+        const val LIVE_MAX_PLAYBACK_SPEED = 1.05f
+
+        fun buildLiveConfiguration(): MediaItem.LiveConfiguration =
+            MediaItem.LiveConfiguration.Builder()
+                .setTargetOffsetMs(LIVE_TARGET_OFFSET_MS)
+                .setMinOffsetMs(LIVE_MIN_OFFSET_MS)
+                .setMaxOffsetMs(LIVE_MAX_OFFSET_MS)
+                .setMinPlaybackSpeed(LIVE_MIN_PLAYBACK_SPEED)
+                .setMaxPlaybackSpeed(LIVE_MAX_PLAYBACK_SPEED)
+                .build()
     }
 }

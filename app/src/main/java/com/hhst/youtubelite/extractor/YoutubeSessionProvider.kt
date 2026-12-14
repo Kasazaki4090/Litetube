@@ -22,8 +22,10 @@ import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -48,6 +50,7 @@ class YoutubeSessionProvider(context: Context, private val http: OkHttpClient,
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private var route = ""
     private val routeLock = Any()
+    private val invalidationListeners = CopyOnWriteArrayList<() -> Unit>()
     private var configSource = "same-session-watch"
     private var browserConfig: BrowserConfig? = null
     private data class IdentityHint(val cookies: String, val userAgent: String, val route: Long, val value: String)
@@ -73,16 +76,34 @@ class YoutubeSessionProvider(context: Context, private val http: OkHttpClient,
         ContextCompat.registerReceiver(context.applicationContext, object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) { routeChanged() }
         }, IntentFilter(Proxy.PROXY_CHANGE_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+        Promise.DEFAULT_SCOPE.launch {
+            com.hhst.youtubelite.data.media.MediaSession.changes.collect { notifyInvalidation() }
+        }
     }
 
-    private fun routeChanged() = synchronized(routeLock) {
-        val active = connectivity.activeNetwork
-        val caps = active?.let(connectivity::getNetworkCapabilities)
-        val next = "$active:${caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)}:${connectivity.defaultProxy}"
-        if (route != next) {
-            route = next
-            networkGeneration.incrementAndGet()
+    /** Event-driven notification when network route, account session, or config generation changes. */
+    internal fun subscribeInvalidation(listener: () -> Unit): () -> Unit {
+        invalidationListeners.add(listener)
+        return { invalidationListeners.remove(listener) }
+    }
+
+    private fun notifyInvalidation() {
+        invalidationListeners.forEach { listener -> runCatching { listener() } }
+    }
+
+    private fun routeChanged() {
+        var changed = false
+        synchronized(routeLock) {
+            val active = connectivity.activeNetwork
+            val caps = active?.let(connectivity::getNetworkCapabilities)
+            val next = "$active:${caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)}:${connectivity.defaultProxy}"
+            if (route != next) {
+                route = next
+                networkGeneration.incrementAndGet()
+                changed = true
+            }
         }
+        if (changed) notifyInvalidation()
     }
 
     fun capture(videoId: String): YoutubeWebSession = captureBounded(videoId, false, Long.MAX_VALUE, { true })

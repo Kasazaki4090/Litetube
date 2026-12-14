@@ -77,10 +77,14 @@ internal fun mapStream(load: PlaybackLoad, context: ExtractionContext): Stream {
 
 /** Media bytes are addressed as bounded `range=` windows on googlevideo. */
 private fun chunkPlan(format: PlayerFormat, context: ExtractionContext, client: StreamClient, expiresAt: Long,
-    range: MediaRange, readyAfterMs: Long = 0) =
-    MediaRequestPlan(context.session, client, MediaProtocol.HTTPS, range,
+    range: MediaRange, readyAfterMs: Long = 0): MediaRequestPlan {
+    val audio = format.mimeType?.startsWith("audio/") == true
+    return MediaRequestPlan(context.session, client, MediaProtocol.HTTPS, range,
         allowPostFallback = true, resourceLength = format.contentLength ?: -1, expiresAtMillis = expiresAt,
-        availableAfterMillis = readyAfterMs)
+        availableAfterMillis = readyAfterMs,
+        chunkLimit = if (audio) MediaRequestPlan.AUDIO_CHUNK_LIMIT else MediaRequestPlan.DEFAULT_CHUNK_LIMIT,
+        initialChunkLimit = if (audio) MediaRequestPlan.AUDIO_INITIAL_CHUNK_LIMIT else MediaRequestPlan.DEFAULT_INITIAL_CHUNK_LIMIT)
+}
 
 private fun PlayerFormat.toFormat(plan: MediaRequestPlan, muxed: Boolean): Format? {
     val url = url?.takeIf { it.isNotBlank() } ?: return null
