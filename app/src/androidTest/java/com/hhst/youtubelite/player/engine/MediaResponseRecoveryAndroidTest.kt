@@ -171,10 +171,12 @@ class MediaResponseRecoveryAndroidTest {
         val prefs = GlobalContext.get().get<ExtensionManager>()
         val previous = listOf(PreferenceKeys.SKIP_SPONSORS, PreferenceKeys.SKIP_SELF_PROMO,
             PreferenceKeys.SKIP_POI_HIGHLIGHT).associateWith(prefs::isEnabled)
+        val previousSubtitleLang = prefs.preferredSubtitleLanguage()
         var player: ExoPlayer? = null
         var surface: android.view.SurfaceView? = null
         try {
             previous.keys.forEach { prefs.setEnabled(it, false) }
+            if (captions) prefs.setPreferredSubtitleLanguage("auto")
             if (transport) activity.scenario.onActivity { host ->
                 surface = android.view.SurfaceView(host).also(host::setContentView)
             }
@@ -231,6 +233,7 @@ class MediaResponseRecoveryAndroidTest {
             http.connectionPool.evictAll(); http.dispatcher.executorService.shutdown()
             server.shutdown()
             previous.forEach { (key, enabled) -> prefs.setEnabled(key, enabled) }
+            if (captions) prefs.setPreferredSubtitleLanguage(previousSubtitleLang)
         }
     }
 }

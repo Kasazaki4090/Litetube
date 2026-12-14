@@ -4,6 +4,7 @@ package com.hhst.youtubelite.player.engine
 
 import android.content.Context
 import android.os.Handler
+import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -15,6 +16,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.MediaSource
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -38,25 +40,50 @@ private class SeekAudioRenderer(
     private var prerollUs = MIN_PREROLL_US
     private var trimPending = false
 
-    override fun onPositionReset(positionUs: Long, joining: Boolean, sampleStreamIsResetToKeyFrame: Boolean) {
-        super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame)
-        trimPending = true
-    }
-
-    override fun onInputFormatChanged(holder: FormatHolder): DecoderReuseEvaluation? {
-        val format = holder.format
+    private fun updateOpusFormat(format: Format?) {
         opus = format?.sampleMimeType == MimeTypes.AUDIO_OPUS && format.drmInitData == null
         val declared = format?.initializationData?.getOrNull(2)
         prerollUs = if (declared?.size == Long.SIZE_BYTES) maxOf(MIN_PREROLL_US,
             ByteBuffer.wrap(declared).order(ByteOrder.nativeOrder()).long / 1_000) else MIN_PREROLL_US
+    }
+
+    override fun onStreamChanged(
+        formats: Array<Format>, startPositionUs: Long, offsetUs: Long,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+    ) {
+        updateOpusFormat(formats.firstOrNull())
+        super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+    }
+
+    override fun onPositionReset(positionUs: Long, joining: Boolean, sampleStreamIsResetToKeyFrame: Boolean) {
+        super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame)
+        // MediaCodecRenderer only flushes the codec when the stream resets to a keyframe.
+        trimPending = sampleStreamIsResetToKeyFrame
+    }
+
+    override fun onInputFormatChanged(holder: FormatHolder): DecoderReuseEvaluation? {
+        updateOpusFormat(holder.format)
         return super.onInputFormatChanged(holder)
     }
 
     override fun onQueueInputBuffer(buffer: DecoderInputBuffer) {
-        // An empty/partially loaded queue can make skipSource return zero before the
-        // seek target arrives. Only a real input timestamp proves preroll was reached.
-        if (buffer.timeUs >= lastResetPositionUs - prerollUs) trimPending = false
+        // Platform Opus decoders (C2SoftOpusDec) anchor output timestamps on the first queued
+        // packet and count decoded samples thereafter. Skipping packets after any input has been
+        // queued without flushing permanently shifts audio ahead of video and subtitles.
+        trimPending = false
         super.onQueueInputBuffer(buffer)
+    }
+
+    override fun onDisabled() {
+        trimPending = false
+        opus = false
+        super.onDisabled()
+    }
+
+    override fun onReset() {
+        trimPending = false
+        opus = false
+        super.onReset()
     }
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {

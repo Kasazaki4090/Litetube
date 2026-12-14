@@ -479,12 +479,13 @@ class MediaSourceResolver(
                 .build()
             if (!parserFactory.supportsFormat(format)) return@mapNotNull null
             androidx.media3.exoplayer.source.LazySubtitleSourceFactory.create(
-                dataSources.manifest(sub.requestPlan), format, sub.url.toUri()).also { source ->
+                dataSources.subtitle(sub.requestPlan), format, sub.url.toUri()).also { source ->
                 subtitleLoadError?.let { listener ->
                     source.addEventListener(Handler(Looper.getMainLooper()), object : MediaSourceEventListener {
                         override fun onLoadError(windowIndex: Int, mediaPeriodId: MediaSource.MediaPeriodId?, info: LoadEventInfo, data: MediaLoadData, error: IOException, wasCanceled: Boolean) {
                             // wasCanceled: the error ended the load without
                             // retry — the terminal failure the caption owner needs.
+                            if (!wasCanceled) return
                             listener(diagnosticContext, error)
                         }
                     })

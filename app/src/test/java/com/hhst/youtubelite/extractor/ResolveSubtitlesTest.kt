@@ -1,0 +1,123 @@
+package com.hhst.youtubelite.extractor
+
+import com.hhst.youtubelite.player.datasource.SubtitleSelection
+import com.liskovsoft.youtubeapi.videoinfo.V2.Playback
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackForm
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlaybackLoad
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAnswer
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerCaption
+import com.liskovsoft.youtubeapi.videoinfo.V2.PlayerClient
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ResolveSubtitlesTest {
+
+    private fun testContext(): ExtractionContext {
+        val session = YoutubeWebSession(
+            key = "k1",
+            account = WebAccount.ANONYMOUS,
+            accountIndex = 0,
+            delegatedId = null,
+            userSessionId = null,
+            dataSyncId = null,
+            visitorData = null,
+            userAgent = "ua",
+            networkGeneration = 1L,
+            playerUrl = null,
+            configurationSource = "test",
+            configuration = JsonObject(emptyMap()),
+            credentials = { "" },
+        )
+        val transport = object : ExtractionTransport {
+            override fun get(context: ExtractionContext, url: String, headers: Map<String, List<String>>): PageResponse =
+                error("unused")
+            override fun post(context: ExtractionContext, url: String, headers: Map<String, List<String>>, body: ByteArray): PageResponse =
+                error("unused")
+        }
+        val diagnostics = object : EngineDiagnostics {
+            override fun event(stage: String, profile: String, detail: String, elapsedMillis: Long, httpStatus: Int) {}
+        }
+        return ExtractionContext(session, transport, false, false, false, "", Long.MAX_VALUE, { true }, diagnostics)
+    }
+
+    @Test
+    fun mapStreamDropsAutoTranslatedTracksAndKeepsOriginalManualAndAsrTracks() {
+        val answer = PlayerAnswer(
+            transportFailed = false,
+            status = "OK",
+            reason = null,
+            hasDirectUrl = true,
+            hasHls = false,
+            hasMuxed = false,
+            live = false,
+            captions = listOf(
+                // Original manual zh-Hant track (like xYBhsUnqQJo)
+                PlayerCaption(
+                    url = "https://www.youtube.com/api/timedtext?v=xYBhsUnqQJo&lang=zh-Hant",
+                    language = "zh-Hant",
+                    name = "中文（繁体）",
+                    id = ".zh-Hant",
+                    automatic = false,
+                    translatable = true,
+                    translated = false,
+                ),
+                // Synthetic translated manual zh-Hans track injected by MediaServiceCore
+                PlayerCaption(
+                    url = "https://www.youtube.com/api/timedtext?v=xYBhsUnqQJo&lang=zh-Hant&tlang=zh-Hans",
+                    language = "zh-Hans",
+                    name = "中文（简体）",
+                    id = ".zh-Hant",
+                    automatic = false,
+                    translatable = true,
+                    translated = true,
+                ),
+                // Original ASR track (like dQw4w9WgXcQ en auto)
+                PlayerCaption(
+                    url = "https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en&kind=asr",
+                    language = "en",
+                    name = "English (auto-generated)",
+                    id = "a.en",
+                    automatic = true,
+                    translatable = true,
+                    translated = false,
+                ),
+                // Synthetic translated ASR track inheriting automatic=true
+                PlayerCaption(
+                    url = "https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en&kind=asr&tlang=zh-Hans",
+                    language = "zh-Hans",
+                    name = "中文（简体）",
+                    id = "a.en",
+                    automatic = true,
+                    translatable = true,
+                    translated = true,
+                ),
+                // Defensive URL check: &amp;tlang=... even if translated flag is false
+                PlayerCaption(
+                    url = "https://www.youtube.com/api/timedtext?v=xYBhsUnqQJo&amp;lang=zh-Hant&amp;tlang=ja",
+                    language = "ja",
+                    name = "Japanese",
+                    id = ".ja",
+                    automatic = false,
+                    translatable = false,
+                    translated = false,
+                ),
+            ),
+        )
+        val load = PlaybackLoad(
+            form = PlaybackForm.VOD,
+            client = PlayerClient.VISIONOS,
+            playback = Playback(null, null, null),
+            answer = answer,
+        )
+
+        val stream = mapStream(load, testContext())
+
+        assertEquals(
+            listOf("zh-Hant" to false, "en" to true),
+            stream.subtitles.map { it.languageCode to it.autoGenerated },
+        )
+        // Preferred "zh" now resolves to real zh-Hant instead of HTTP-429 fake zh-Hans.
+        assertEquals("zh-Hant|manual", SubtitleSelection.migrate("zh", stream.subtitles))
+    }
+}

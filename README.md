@@ -10,7 +10,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v4.1.0-C71C3A?style=flat-square" alt="Litube v4.1.0">
+    <img src="https://img.shields.io/badge/version-v4.2.0-C71C3A?style=flat-square" alt="Litube v4.2.0">
     <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square" alt="Android 7.0 or later">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-596273?style=flat-square" alt="GPL v3 license"></a>
   </p>
