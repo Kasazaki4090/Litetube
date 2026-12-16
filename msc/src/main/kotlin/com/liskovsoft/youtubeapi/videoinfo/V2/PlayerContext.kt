@@ -132,7 +132,7 @@ fun loadPlayer(videoId: String, context: RequestContext, http: HttpClient = JvmH
                     fetched.copy(hasDirectUrl = false, hasHls = false, hasMuxed = false,
                         hlsUrl = null, dashUrl = null, sabrUrl = null))
             }
-            val mediaPot = token(client, TokenPurpose.MEDIA, identity)
+            val mediaPot = token(client, TokenPurpose.MEDIA, effectiveIdentity)
             if (mediaPot != null) {
                 fun attach(formats: List<PlayerFormat>) = formats.map { it.copy(url = it.url?.let { url -> urlWithParameter(url, "pot", mediaPot) }) }
                 fetched = fetched.copy(muxedFormats = attach(fetched.muxedFormats), adaptiveFormats = attach(fetched.adaptiveFormats),
@@ -141,7 +141,7 @@ fun loadPlayer(videoId: String, context: RequestContext, http: HttpClient = JvmH
                     hlsUrl = fetched.hlsUrl?.let { urlWithParameter(it, "pot", mediaPot) })
             }
             val subtitlePot = if (fetched.captions.any { !it.url.isNullOrBlank() })
-                token(client, TokenPurpose.SUBTITLE, identity) else null
+                token(client, TokenPurpose.SUBTITLE, effectiveIdentity) else null
             if (subtitlePot != null) fetched = fetched.copy(captions = fetched.captions.map {
                 it.copy(url = it.url?.let { url -> urlWithParameter(url, "pot", subtitlePot) })
             })

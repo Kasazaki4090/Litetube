@@ -142,7 +142,11 @@ class PlayerAttempt(private val queues: PlayerClientQueues) {
                 break
             }
         }
-        finish(ClientQueueKey(signIn, form), attempts)
+        // Per-video deferrals/exclusions alter the walk order; only commit global
+        // queue promotions from an unmodified walk so a fallback client cannot hijack index 0.
+        if (deferred.isEmpty() && excluded.isEmpty()) {
+            finish(ClientQueueKey(signIn, form), attempts)
+        }
         return AttemptResult(form, played)
     }
 

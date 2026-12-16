@@ -2,8 +2,12 @@ package com.hhst.youtubelite.extractor
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.DisplayMetrics
+import android.view.Display
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -23,7 +27,10 @@ import java.util.concurrent.Future
 import java.io.Reader
 import androidx.javascriptengine.IsolateTerminatedException
 import androidx.javascriptengine.MemoryLimitExceededException
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.File
 import java.io.IOException
 import com.google.common.util.concurrent.SettableFuture
@@ -245,8 +252,10 @@ internal class HiddenJavascriptRuntime(
                 settings.blockNetworkLoads = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
-                settings.domStorageEnabled = false
+                // BotGuard checks storage availability and page dimensions; match upstream MSC (9a578107).
+                settings.domStorageEnabled = true
                 settings.userAgentString = userAgent
+                applyClientHints(settings, userAgent)
                 addJavascriptInterface(Callbacks(), "JsResult")
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
@@ -257,10 +266,40 @@ internal class HiddenJavascriptRuntime(
                         return true
                     }
                 }
+                layOutAtScreenSize(this)
                 loadDataWithBaseURL(YoutubeSessionProvider.ORIGIN, "<!doctype html><title>JS</title>", "text/html", "UTF-8", null)
             }
         }
         await(ready, 5_000, context) { close() }
+    }
+
+    private fun layOutAtScreenSize(webView: WebView) {
+        val metrics = DisplayMetrics()
+        val display = (app.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+        @Suppress("DEPRECATION")
+        if (display != null) display.getRealMetrics(metrics) else metrics.setTo(app.resources.displayMetrics)
+        val width = metrics.widthPixels.takeIf { it > 0 } ?: 1920
+        val height = metrics.heightPixels.takeIf { it > 0 } ?: 1080
+        webView.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        webView.layout(0, 0, width, height)
+    }
+
+    private fun applyClientHints(settings: android.webkit.WebSettings, ua: String) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+        runCatching {
+            val own = WebSettingsCompat.getUserAgentMetadata(settings)
+            val isMobile = ua.contains("Mobile")
+            if (own.isMobile != isMobile) {
+                WebSettingsCompat.setUserAgentMetadata(
+                    settings,
+                    UserAgentMetadata.Builder(own).setMobile(isMobile).build(),
+                )
+            }
+        }
     }
 
     private inner class Callbacks {
@@ -288,7 +327,15 @@ internal class HiddenJavascriptRuntime(
     override fun close() {
         pending.values.forEach { it.setException(IOException("JS_RUNTIME_CLOSED")) }
         pending.clear()
-        main.run { view?.removeJavascriptInterface("JsResult"); view?.destroy(); view = null }
+        main.run {
+            val current = view
+            view = null
+            if (current != null) {
+                timers.detach(current)
+                current.removeJavascriptInterface("JsResult")
+                current.destroy()
+            }
+        }
     }
 }
 

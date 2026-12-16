@@ -8,15 +8,33 @@ class AndroidWebViewTimerClock(
 ) : WebViewTimerClock {
     @Volatile
     private var view = java.lang.ref.WeakReference<WebView>(null)
+    @Volatile
+    private var desiredPaused = false
     private val revision = AtomicLong()
 
     override fun attach(host: Any) {
-        view = java.lang.ref.WeakReference(host as? WebView)
+        val webView = host as? WebView ?: return
+        view = java.lang.ref.WeakReference(webView)
+        // Re-apply the latest desired timer state on the newly attached live WebView so
+        // an earlier resumeTimers() dropped on a destroyed/null host cannot leave timers stuck paused.
+        update(desiredPaused)
     }
 
-    override fun pauseTimers() = update(paused = true)
+    override fun detach(host: Any) {
+        if (view.get() === host) {
+            view = java.lang.ref.WeakReference(null)
+        }
+    }
 
-    override fun resumeTimers() = update(paused = false)
+    override fun pauseTimers() {
+        desiredPaused = true
+        update(paused = true)
+    }
+
+    override fun resumeTimers() {
+        desiredPaused = false
+        update(paused = false)
+    }
 
     private fun update(paused: Boolean) {
         val requested = revision.incrementAndGet()

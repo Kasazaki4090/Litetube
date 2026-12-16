@@ -21,6 +21,11 @@ class PlaybackSession @JvmOverloads constructor(private val http: HttpClient = J
     private val scopedSolver = solver?.let { CachedPlayerSolver(it, MemoryPlaybackCache(now = now)) }
     private val scopedTokens = tokens?.let { CachedPlayerTokens(it, now = now) }
     fun invalidate() = results.clear()
+    fun demoteClient(client: PlayerClient, signedIn: Boolean) {
+        val signIn = if (signedIn) SignIn.SIGNED_IN else SignIn.SIGNED_OUT
+        queues.demote(ClientQueueKey(signIn, PlaybackForm.VOD), client)
+        queues.demote(ClientQueueKey(signIn, PlaybackForm.LIVE), client)
+    }
 
 /**
  * Trusted roots cover the whole answer catalog, not only the selected playback:

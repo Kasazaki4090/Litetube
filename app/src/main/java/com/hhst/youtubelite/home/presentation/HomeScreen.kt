@@ -306,28 +306,40 @@ private fun HomeBottomBar(signedIn: Boolean, onAction: (HomeAction) -> Unit, ava
         Row(Modifier.fillMaxWidth().height(DesignTokens.BottomBarHeight)) {
             val destinations = if (signedIn) HomeDestination.entries else listOf(HomeDestination.Home, HomeDestination.Shorts, HomeDestination.You)
             destinations.filterNot { LocalHideShorts.current && it == HomeDestination.Shorts }.forEach { destination ->
-                Column(Modifier.weight(1f).fillMaxHeight()
-                    .selectable(destination == HomeDestination.Home, role = Role.Tab) {
-                        haptic()
-                        onAction(HomeAction.Navigate(HomeNavigationRequest.Destination(destination)))
-                    }.testTag("nav-${destination.name}"),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    if (signedIn && destination == HomeDestination.You) {
-                        if (avatar.isNullOrBlank()) {
-                            Image(
-                                painterResource(R.drawable.sample_bunny),
-                                contentDescription = null, modifier = Modifier.size(24.dp).clip(CircleShape),
-                                contentScale = ContentScale.Crop,
-                            )
-                        } else {
-                            com.hhst.youtubelite.ui.design.Artwork(avatar,
-                                modifier = Modifier.size(24.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                        }
-                    } else AppIcon(when (destination) {
-                        HomeDestination.Home -> AppIcon.Home; HomeDestination.Shorts -> AppIcon.Shorts
-                        HomeDestination.Subscriptions -> AppIcon.Subscriptions; HomeDestination.You -> AppIcon.You
-                    })
-                    AppText(stringResource(destination.labelResource), size = 11, line = 14, maxLines = 1)
+                val isSelected = destination == HomeDestination.Home
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(isSelected, role = Role.Tab) {
+                            haptic()
+                            onAction(HomeAction.Navigate(HomeNavigationRequest.Destination(destination)))
+                        }.testTag("nav-${destination.name}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val icon = when (destination) {
+                        HomeDestination.Home -> AppIcon.Home
+                        HomeDestination.Shorts -> AppIcon.Shorts
+                        HomeDestination.Subscriptions -> AppIcon.Subscriptions
+                        HomeDestination.You -> AppIcon.You
+                    }
+                    com.hhst.youtubelite.ui.components.MainNavigationTabContent(
+                        icon = icon,
+                        label = stringResource(destination.labelResource),
+                        isSelected = isSelected,
+                        avatarContent = if (signedIn && destination == HomeDestination.You) {
+                            { mod ->
+                                if (avatar.isNullOrBlank()) {
+                                    Image(
+                                        painterResource(R.drawable.sample_bunny),
+                                        contentDescription = null, modifier = mod,
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    com.hhst.youtubelite.ui.design.Artwork(avatar,
+                                        modifier = mod, contentScale = ContentScale.Crop)
+                                }
+                            }
+                        } else null,
+                    )
                 }
             }
         }

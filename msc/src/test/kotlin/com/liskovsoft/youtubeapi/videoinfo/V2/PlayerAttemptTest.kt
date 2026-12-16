@@ -28,6 +28,16 @@ class PlayerAttemptTest {
         assertEquals(PlayerClient.VISIONOS, walk.begin(SignIn.SIGNED_OUT).first())
     }
 
+    @Test fun deferredWalkDoesNotPromoteFallbackOverDeferredHead() {
+        val head = walk.begin(SignIn.SIGNED_OUT).first()
+        val third = walk.begin(SignIn.SIGNED_OUT)[2]
+        val result = walk.run(SignIn.SIGNED_OUT, deferred = setOf(head)) { client ->
+            answer(hasDirectUrl = client == third)
+        }
+        assertEquals(third, result.client)
+        assertEquals(head, walk.begin(SignIn.SIGNED_OUT).first())
+    }
+
     @Test fun liveSwitchKeepsDeferredClientsLastAndNeverRepeatsAClient() {
         val asked = mutableListOf<PlayerClient>()
         val result = walk.run(SignIn.SIGNED_OUT, deferred = setOf(PlayerClient.WEB)) { client ->

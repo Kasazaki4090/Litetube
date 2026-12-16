@@ -66,6 +66,10 @@ class MscPlayback(
 
     class Resolved(val metadata: Metadata, val stream: Stream)
 
+    fun demoteClient(client: StreamClient, signedIn: Boolean) {
+        toPlayerClientOrNull(client)?.let { session.demoteClient(it, signedIn) }
+    }
+
     fun resolve(videoId: String, context: ExtractionContext, demand: PlaybackDemand?, fresh: Boolean,
                 deferred: Set<StreamClient>): Resolved {
         val task = Task(context, videoId)

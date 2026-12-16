@@ -73,4 +73,19 @@ class WebViewTimerOccupancyTest {
         assertEquals(listOf("pause"), clock.events)
         assertTrue(occ.isPaused)
     }
+
+    @Test
+    fun attachAndDetach_delegateToClock() {
+        val events = mutableListOf<String>()
+        val clock = object : WebViewTimerClock {
+            override fun pauseTimers() { events += "pause" }
+            override fun resumeTimers() { events += "resume" }
+            override fun attach(host: Any) { events += "attach:$host" }
+            override fun detach(host: Any) { events += "detach:$host" }
+        }
+        val occ = WebViewTimerOccupancy(clock)
+        occ.attach("wv1")
+        occ.detach("wv1")
+        assertEquals(listOf("attach:wv1", "detach:wv1"), events)
+    }
 }

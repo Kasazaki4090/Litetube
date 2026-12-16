@@ -80,6 +80,9 @@ class YoutubeExtractionHost(
         val plan = runCatching { plans.plan(url) }.getOrNull() ?: return null
         if (!sessions.isMediaCurrent(plan.session)) return null
         clientOrder.mediaForbidden(videoId, sessions.scopeHint(), plan.client)
+        if (reason == MediaRejection.FORBIDDEN || reason == MediaRejection.INVALID_BODY) {
+            playback.demoteClient(plan.client, plan.session.account != WebAccount.ANONYMOUS)
+        }
         AppLog.event(AppLog.Category.EXTRACTOR,
             "client_media_rejected", mapOf("client" to plan.client.name, "reason" to reason.code,
                 "defer_ms" to 30_000), context = diagnosticContext)

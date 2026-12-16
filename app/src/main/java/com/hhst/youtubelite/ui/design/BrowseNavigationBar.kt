@@ -23,18 +23,22 @@ fun BrowseNavigationBar(tag: String, signedIn: Boolean = false, onSelect: (Brows
         Row(Modifier.fillMaxWidth().height(56.dp)) {
             com.hhst.youtubelite.ui.components.MainTabs.tabs(signedIn, LocalHideShorts.current).forEach { tab ->
                 val destination = BrowseDestination.valueOf(tab.name)
-                Column(Modifier.weight(1f).fillMaxHeight()
-                    .clickable(role = Role.Tab) { haptic(); onSelect(destination) }
-                    .testTag("$tag-nav-${destination.name}"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center) {
-                    AppIcon(when (destination) {
-                        BrowseDestination.Home -> AppIcon.HomeOutline
-                        BrowseDestination.Shorts -> AppIcon.Shorts
-                        BrowseDestination.Subscriptions -> AppIcon.Subscriptions
-                        BrowseDestination.You -> AppIcon.You
-                    })
-                    AppText(stringResource(destination.labelResource), size = 11, line = 14, maxLines = 1)
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clickable(role = Role.Tab) { haptic(); onSelect(destination) }
+                        .testTag("$tag-nav-${destination.name}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.hhst.youtubelite.ui.components.MainNavigationTabContent(
+                        icon = when (destination) {
+                            BrowseDestination.Home -> AppIcon.HomeOutline
+                            BrowseDestination.Shorts -> AppIcon.Shorts
+                            BrowseDestination.Subscriptions -> AppIcon.Subscriptions
+                            BrowseDestination.You -> AppIcon.You
+                        },
+                        label = stringResource(destination.labelResource),
+                        isSelected = false,
+                    )
                 }
             }
         }

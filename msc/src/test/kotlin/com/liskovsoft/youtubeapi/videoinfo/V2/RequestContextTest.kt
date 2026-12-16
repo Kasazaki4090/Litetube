@@ -9,6 +9,7 @@ class RequestContextTest {
         val query = contextualQuery(playerQuery(PlayerClient.TV, "video", "old"), RequestContext(visitor = "paired"))
         assertEquals("paired", query.headers["X-Goog-Visitor-Id"])
         assertEquals("paired", jsonObject(query.body)?.path("context", "client")?.text("visitorData"))
+        assertEquals("https://www.youtube.com", query.headers["Origin"])
     }
     @Test fun visitorCookiesStayOnAnonymousApiRequests() {
         val context = RequestContext(visitor = "visitor", visitorCookie = "VISITOR_INFO1_LIVE=cookie")

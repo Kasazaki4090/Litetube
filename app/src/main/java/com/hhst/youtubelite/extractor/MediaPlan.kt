@@ -97,10 +97,17 @@ class MediaRequestPlan(
     val availableAtNanos: Long = if (availableAfterMillis > 0)
         System.nanoTime() + availableAfterMillis.coerceAtMost(30_000) * 1_000_000 else 0
     val userAgent: String = client.userAgent(session)
-    val headers: Map<String, String> = mapOf(
-        "Origin" to "https://www.youtube.com",
-        "Referer" to "https://www.youtube.com/",
-    )
+    val headers: Map<String, String> = when (client) {
+        StreamClient.WEB, StreamClient.WEB_SAFARI, StreamClient.WEB_EMBED -> mapOf(
+            "Origin" to "https://www.youtube.com",
+            "Referer" to "https://www.youtube.com/",
+        )
+        StreamClient.TV, StreamClient.TV_TIZEN, StreamClient.TV_DOWNGRADED -> mapOf(
+            "Origin" to "https://www.youtube.com",
+            "Referer" to "https://www.youtube.com/tv",
+        )
+        StreamClient.VISIONOS, StreamClient.ANDROID_VR, StreamClient.ANDROID -> emptyMap()
+    }
 
     companion object {
         const val DEFAULT_CHUNK_LIMIT = 6L * 1024 * 1024

@@ -11,6 +11,7 @@ interface WebViewTimerClock {
     fun pauseTimers()
     fun resumeTimers()
     fun attach(host: Any) {}
+    fun detach(host: Any) {}
 }
 
 enum class WebViewTimerOwner {
@@ -44,6 +45,8 @@ class WebViewTimerOccupancy(
         get() = synchronized(lock) { counts.values.sum() }
 
     fun attach(host: Any) = clock.attach(host)
+
+    fun detach(host: Any) = clock.detach(host)
 
     fun acquire(owner: WebViewTimerOwner): WebViewTimerHandle {
         synchronized(lock) {

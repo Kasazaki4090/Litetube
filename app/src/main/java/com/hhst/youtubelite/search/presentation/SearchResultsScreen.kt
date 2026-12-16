@@ -324,20 +324,28 @@ private fun SearchNavigationBar(signedIn: Boolean, onAction: (SearchAction) -> U
         Box(Modifier.fillMaxWidth().height(1.dp).background(DesignTokens.NavigationDivider))
         Row(Modifier.fillMaxWidth().height(SearchResultsLayout.NavigationHeight.dp)) {
             destinations.filterNot { LocalHideShorts.current && it == SearchDestination.Shorts }.forEach { destination ->
-                Column(Modifier.weight(1f).fillMaxHeight()
-                    .clickable(role = Role.Tab) { onAction(SearchAction.SelectDestination(destination)) }
-                    .testTag("search-nav-${destination.name}"),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    if (signedIn && destination == SearchDestination.You) {
-                        Image(painterResource(R.drawable.sample_bunny), contentDescription = null,
-                            modifier = Modifier.size(24.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                    } else AppIcon(when (destination) {
-                        SearchDestination.Home -> AppIcon.HomeOutline
-                        SearchDestination.Shorts -> AppIcon.Shorts
-                        SearchDestination.Subscriptions -> AppIcon.Subscriptions
-                        SearchDestination.You -> AppIcon.You
-                    })
-                    AppText(stringResource(destination.labelResource), size = 11, line = 14, maxLines = 1)
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clickable(role = Role.Tab) { onAction(SearchAction.SelectDestination(destination)) }
+                        .testTag("search-nav-${destination.name}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.hhst.youtubelite.ui.components.MainNavigationTabContent(
+                        icon = when (destination) {
+                            SearchDestination.Home -> AppIcon.HomeOutline
+                            SearchDestination.Shorts -> AppIcon.Shorts
+                            SearchDestination.Subscriptions -> AppIcon.Subscriptions
+                            SearchDestination.You -> AppIcon.You
+                        },
+                        label = stringResource(destination.labelResource),
+                        isSelected = false,
+                        avatarContent = if (signedIn && destination == SearchDestination.You) {
+                            { mod ->
+                                Image(painterResource(R.drawable.sample_bunny), contentDescription = null,
+                                    modifier = mod, contentScale = ContentScale.Crop)
+                            }
+                        } else null,
+                    )
                 }
             }
         }
