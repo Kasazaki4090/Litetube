@@ -454,7 +454,7 @@ class ShortsActivity : ComponentActivity() {
                             loading = !playerState.prepared || playerState.loading,
                             ready = playerState.firstFrameRendered,
                             error = playerState.error,
-                            notice = playerState.notice?.let { getString(R.string.player_payment_required) },
+                            notice = playerState.notice?.let { getString(it.stringRes()) },
                             onRetry = playerViewModel::onRetry,
                             onDetails = if (playerState.failureReport == null) null else playerViewModel::onErrorDetails,
                             onToggle = playerViewModel::onPlayPause,

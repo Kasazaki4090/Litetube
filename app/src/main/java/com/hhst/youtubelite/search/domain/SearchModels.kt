@@ -15,6 +15,9 @@ fun SearchResult.withMissingDisplayFrom(other: SearchResult): SearchResult = cop
     age = age.ifBlank { other.age }, duration = duration.ifBlank { other.duration },
     artwork = artwork.ifBlank { other.artwork },
     avatar = avatar?.takeIf(String::isNotBlank) ?: other.avatar?.takeIf(String::isNotBlank),
+    live = live || other.live,
+    membersOnly = membersOnly || other.membersOnly,
+    premiere = premiere || other.premiere,
 )
 
 data class SearchResult(
@@ -38,6 +41,9 @@ data class SearchResult(
     val menuEndpoint: com.hhst.youtubelite.home.domain.FeedMenuEndpoint? = null,
     /** The identity generation the feedback tokens were captured for; guards writes against switches. */
     val feedbackGeneration: Long? = null,
+    val live: Boolean = false,
+    val membersOnly: Boolean = false,
+    val premiere: Boolean = false,
 )
 
 enum class SearchResultType(val label: String) { All("All"), Shorts("Shorts"), Channels("Channels"), Playlists("Playlists") }

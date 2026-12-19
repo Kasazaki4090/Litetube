@@ -738,4 +738,8 @@
     <string name="preferred_subtitle_language">Default subtitle language</string>
     <string name="ui_code_copied">Code copied</string>
     <string name="ui_fill_code">Fill code</string>
+    <string name="player_members_only">This video is for channel members only</string>
+    <string name="player_premiere_upcoming">This premiere has not started yet</string>
+    <string name="badge_members_only">Members only</string>
+    <string name="badge_premiere">Premiere</string>
 </resources>

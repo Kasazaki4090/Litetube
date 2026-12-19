@@ -16,7 +16,11 @@ internal fun playerAnswer(root: Json.Obj): PlayerAnswer {
     val muxedUrls = plainUrls(muxedFormats)
     val adaptiveUrls = plainUrls(adaptiveFormats)
     val hlsUrl = streaming?.text("hlsManifestUrl")?.takeIf { it.isNotEmpty() }
-    val live = details?.bool("isLive") == true || playability?.fields?.containsKey("liveStreamability") == true
+    val status = playability?.text("status")
+    val upcoming = details?.bool("isUpcoming") == true || status == "LIVE_STREAM_OFFLINE"
+    val live = !upcoming && (details?.bool("isLive") == true || playability?.fields?.containsKey("liveStreamability") == true)
+    val offerId = playability?.path("errorScreen", "playerLegacyDesktopYpcOfferRenderer")?.text("offerId")
+        ?.takeIf { it.isNotBlank() }
     val liveStartTimestamp = root.path("microformat", "playerMicroformatRenderer", "liveBroadcastDetails")
         ?.text("startTimestamp")?.takeIf { it.isNotBlank() }
     // Upstream 3e82ef20: mark live DASH broken when stream start time is missing so live
@@ -25,7 +29,7 @@ internal fun playerAnswer(root: Json.Obj): PlayerAnswer {
     val dashUrl = if (dashLiveBroken) null else streaming?.text("dashManifestUrl")?.takeIf { it.isNotBlank() }
     return PlayerAnswer(
         false,
-        playability?.text("status"),
+        status,
         playerReason(playability?.fields?.get("reason"))
             ?: playerReason(playability?.path("errorScreen", "playerErrorMessageRenderer")?.fields?.get("subreason")),
         muxedUrls.isNotEmpty() || adaptiveUrls.isNotEmpty(),
@@ -44,7 +48,9 @@ internal fun playerAnswer(root: Json.Obj): PlayerAnswer {
         readPlayerDetails(root),
         translateCaptions(playerCaptions(root), captionLanguages(root), playerAudioTracks(root)),
         mediaWaitMs = mediaWaitMs(root),
-        sabrFormats = sabrFormats
+        sabrFormats = sabrFormats,
+        offerId = offerId,
+        upcoming = upcoming
     )
 }
 

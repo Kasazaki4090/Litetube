@@ -89,9 +89,8 @@ private fun VideoCard(item: FeedItem.Video, compact: Boolean, onAction: (HomeAct
             .clickable(role = Role.Button) { openWatch() }
             .semanticsLabel("${item.title}, ${item.duration}")) {
             VideoArtwork(item.id, item.artwork, Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).background(if (item.live) DesignTokens.Red else Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp)) {
-                AppText(item.duration, size = 12, line = 16, weight = FontWeight.Medium, color = Color.White)
-            }
+            MembersOnlyThumbnailBadge(item.membersOnly)
+            ThumbnailStatusBadge(item.duration, item.live, item.premiere)
             item.progress?.let { progress ->
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(DesignTokens.Red))

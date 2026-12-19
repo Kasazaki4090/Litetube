@@ -130,9 +130,8 @@ private fun ChannelSearchVideoRow(video: ChannelVideo, channel: String, width: F
         Box(Modifier.size(imageWidth.dp, (imageWidth * .5625f).dp).clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button) { onAction(ChannelAction.OpenVideo(video.id)) }.testTag("channel-search-thumb-${video.id}")) {
             VideoArtwork(video.id, video.artwork, Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = .6f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp)) {
-                AppText(video.duration, size = 12, line = 18, color = Color.White, maxLines = 1)
-            }
+            MembersOnlyThumbnailBadge(video.membersOnly, inset = 5.dp)
+            ThumbnailStatusBadge(video.duration, video.live, video.premiere, inset = 5.dp, darkAlpha = 0.6f, line = 18)
         }
         Column(Modifier.weight(1f).padding(start = 8.dp, top = 2.dp).clickable(role = Role.Button) { onAction(ChannelAction.OpenVideo(video.id)) }) {
             AppText(rememberDeArrowTitle(video.id, video.title), size = 14, line = 18, exactLineHeight = 17.5.sp, maxLines = 2)

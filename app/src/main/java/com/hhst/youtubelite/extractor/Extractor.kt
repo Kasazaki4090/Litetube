@@ -426,10 +426,16 @@ internal class StreamEpochGuard {
 
 /** Content access restrictions are expected outcomes, not diagnostic incidents. */
 private fun com.hhst.youtubelite.diagnostics.DiagnosticOperation.finishExtractionFailure(failure: Throwable) {
-    val paid = (failure as? PlaybackResolutionException)?.paymentRequired == true
+    val restriction = (failure as? PlaybackResolutionException)?.accessRestriction
+    val reason = when (restriction) {
+        com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.PAYMENT_REQUIRED -> "payment_required"
+        com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.MEMBERS_ONLY -> "members_only"
+        com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.UPCOMING_PREMIERE -> "upcoming_premiere"
+        else -> null
+    }
     finish(when {
         failure is kotlinx.coroutines.CancellationException -> DiagnosticOutcome.CANCELLED
-        paid -> DiagnosticOutcome.DEFERRED
+        reason != null -> DiagnosticOutcome.DEFERRED
         else -> DiagnosticOutcome.FAILURE
-    }, reason = if (paid) "payment_required" else null, failure = if (paid) null else failure)
+    }, reason = reason, failure = if (reason != null) null else failure)
 }

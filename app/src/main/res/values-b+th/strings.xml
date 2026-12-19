@@ -738,4 +738,8 @@
     <string name="preferred_subtitle_language">Default subtitle language</string>
     <string name="ui_code_copied">Code copied</string>
     <string name="ui_fill_code">Fill code</string>
+    <string name="player_members_only">วิดีโอนี้สำหรับสมาชิกของช่องเท่านั้น</string>
+    <string name="player_premiere_upcoming">วิดีโอพรีเมียร์นี้ยังไม่เริ่ม</string>
+    <string name="badge_members_only">เฉพาะสมาชิก</string>
+    <string name="badge_premiere">พรีเมียร์</string>
 </resources>

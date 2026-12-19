@@ -15,11 +15,36 @@ data class PlayerToken @JvmOverloads constructor(
 ) { override fun toString() = "PlayerToken(expiresAtMs=$expiresAtMs)" }
 interface PlayerTokenProvider { fun token(request: PlayerTokenRequest): PlayerToken? }
 
-enum class PlayerAccessRestriction { PAYMENT_REQUIRED, LOGIN_REQUIRED }
+enum class PlayerAccessRestriction { PAYMENT_REQUIRED, MEMBERS_ONLY, UPCOMING_PREMIERE, LOGIN_REQUIRED }
 
-internal fun playerAccessRestriction(status: String?, reason: String?): PlayerAccessRestriction? {
+internal fun playerAccessRestriction(
+    status: String?,
+    reason: String?,
+    offerId: String? = null,
+): PlayerAccessRestriction? {
     if (status == "OK" || status == null) return null
+    if (status == "LIVE_STREAM_OFFLINE") return PlayerAccessRestriction.UPCOMING_PREMIERE
+    if (offerId.equals("sponsors_only_video", ignoreCase = true)) {
+        return PlayerAccessRestriction.MEMBERS_ONLY
+    }
     val text = reason.orEmpty().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+    // Channel members-only videos (separate from pay-per-view purchase/rental).
+    val membersOnly = listOf(
+        "join this channel to get access to members-only",
+        "members-only content",
+        "available to this channel's members",
+        "成为此频道的会员",
+        "成為這個頻道的會員",
+        "加入此频道",
+        "加入這個頻道",
+        "频道会员专享",
+        "頻道會員專屬",
+        "会员专享内容",
+        "会员专享的内容",
+        "會員專屬內容",
+        "このチャンネルのメンバーになって",
+        "이 채널에 가입하여 회원 전용",
+    ).any(text::contains)
     // Only explicit purchase/rental messages establish a paywall. Generic
     // UNPLAYABLE, sign-in, age and bot checks do not establish one.
     val paid = listOf("requires payment to watch", "purchase this video", "rent this video",
@@ -27,10 +52,27 @@ internal fun playerAccessRestriction(status: String?, reason: String?): PlayerAc
         "需要付費才能觀看", "购买此视频", "購買這部影片", "租借這部影片")
         .any(text::contains)
     return when {
+        membersOnly -> PlayerAccessRestriction.MEMBERS_ONLY
         paid -> PlayerAccessRestriction.PAYMENT_REQUIRED
         status == "LOGIN_REQUIRED" -> PlayerAccessRestriction.LOGIN_REQUIRED
         else -> null
     }
+}
+
+private fun isSabrDegradedMuxedOnly(
+    answer: PlayerAnswer,
+    playback: Playback,
+    preference: PlaybackPreference,
+): Boolean {
+    if (preference.audioOnly || answer.live || preference.maxHeight <= 360) return false
+    val onlyMuxed = !playback.videoUrl.isNullOrBlank() &&
+        playback.audioUrl.isNullOrBlank() &&
+        playback.hlsUrl.isNullOrBlank() &&
+        playback.dashUrl.isNullOrBlank()
+    if (!onlyMuxed) return false
+    val hasSabrAdaptive = !answer.sabrUrl.isNullOrBlank() || answer.sabrFormats.isNotEmpty()
+    val maxMuxedHeight = answer.muxedFormats.maxOfOrNull { it.height ?: 0 } ?: 0
+    return hasSabrAdaptive && maxMuxedHeight <= 360
 }
 
 data class PlayerLoadAttempt(val client: PlayerClient, val status: String?, val error: RequestError?, val elapsedMs: Long,
@@ -49,6 +91,8 @@ fun loadPlayer(videoId: String, context: RequestContext, http: HttpClient = JvmH
     var answer: PlayerAnswer? = null
     var lastError: RequestError? = null
     var verification: RequestError? = null
+    var terminalRestriction = false
+    var degradedFallback: Pair<PlayerClient, PlayerAnswer>? = null
     val signIn = if (context.signedIn) SignIn.SIGNED_IN else SignIn.SIGNED_OUT
     var tokenDeadline: Long? = null
     val activeScript by lazy { scriptLoader?.invoke() ?: script }
@@ -61,7 +105,7 @@ fun loadPlayer(videoId: String, context: RequestContext, http: HttpClient = JvmH
     fun token(client: PlayerClient, purpose: TokenPurpose, identity: RequestContext): String? =
         tokenDetails(client, purpose, identity)?.value
     val result = PlayerAttempt(queues).runCancellable(signIn, deferred, excluded,
-        { lastError?.kind == RequestFailure.CANCELLED }) run@ { client ->
+        { lastError?.kind == RequestFailure.CANCELLED || terminalRestriction }) run@ { client ->
         if (Thread.currentThread().isInterrupted) {
             lastError = RequestError(RequestFailure.CANCELLED, "cancelled")
             return@run PlayerAnswer(true, null, null, false, false, false, false)
@@ -121,11 +165,21 @@ fun loadPlayer(videoId: String, context: RequestContext, http: HttpClient = JvmH
             if (isBotCheck(fetched.reason)) {
                 return@run rejected(RequestError(RequestFailure.VERIFICATION, "playability_bot_check"), fetched)
             }
-            restriction = playerAccessRestriction(status, fetched.reason)
+            restriction = playerAccessRestriction(status, fetched.reason, fetched.offerId)
+            if (restriction == PlayerAccessRestriction.UPCOMING_PREMIERE ||
+                (identity.signedIn && (restriction == PlayerAccessRestriction.MEMBERS_ONLY ||
+                    restriction == PlayerAccessRestriction.PAYMENT_REQUIRED))) {
+                terminalRestriction = true
+                val code = status?.let { "playability_${it.lowercase(Locale.ROOT)}" } ?: "playability_unplayable"
+                return@run rejected(RequestError(RequestFailure.UNSUPPORTED, code),
+                    fetched.copy(hasDirectUrl = false, hasHls = false, hasMuxed = false,
+                        hlsUrl = null, dashUrl = null, sabrUrl = null))
+            }
             fetched = openBoundFormats(fetched, script, solver) { activeScript }
             // Tokens decorate usable URLs; they cannot create a missing source or
             // satisfy an unsupported format preference. Reject before costly minting.
-            if (!selectPlayback(fetched, preference).hasSource()) {
+            val selectedPlayback = selectPlayback(fetched, preference)
+            if (!selectedPlayback.hasSource()) {
                 val status = fetched.status?.takeIf { it != "OK" && it.matches(Regex("[A-Z_]{1,48}")) }
                 return@run rejected(RequestError(RequestFailure.UNSUPPORTED,
                     status?.let { "playability_${it.lowercase(Locale.ROOT)}" } ?: "no_matching_format"),
@@ -152,6 +206,15 @@ fun loadPlayer(videoId: String, context: RequestContext, http: HttpClient = JvmH
                 return@run rejected(RequestError(RequestFailure.UNSUPPORTED, "expired_player_source"),
                     PlayerAnswer(false, null, null, false, false, false, fetched.live))
             }
+            // A SABR-rolled client that only leaves a 360p muxed stub (e.g. TV itag 18)
+            // should not lock playback to 360p when a later client serves full HD adaptive.
+            // Keep it as a last-resort fallback and keep walking the queue.
+            if (isSabrDegradedMuxedOnly(fetched, selectedPlayback, preference)) {
+                if (degradedFallback == null) degradedFallback = client to fetched
+                return@run rejected(RequestError(RequestFailure.UNSUPPORTED, "sabr_muxed_only"),
+                    fetched.copy(hasDirectUrl = false, hasHls = false, hasMuxed = false,
+                        hlsUrl = null, dashUrl = null, sabrUrl = null))
+            }
             answer = fetched
             fetched
         } catch (_: InterruptedException) {
@@ -165,7 +228,14 @@ fun loadPlayer(videoId: String, context: RequestContext, http: HttpClient = JvmH
             onAttempt?.invoke(PlayerLoadAttempt(client, status, failure, (now() - started).coerceAtLeast(0), restriction, identity.signedIn))
         }
     }
-    if (result.client == null) return ReadResult(error = lastError?.takeIf { it.kind == RequestFailure.CANCELLED }
-        ?: verification ?: lastError ?: RequestError(RequestFailure.UNSUPPORTED, "no_playable_source"))
+    if (result.client == null) {
+        if (lastError?.kind != RequestFailure.CANCELLED && !terminalRestriction) {
+            degradedFallback?.let { (fallbackClient, fallbackAnswer) ->
+                return ReadResult(PlayerLoad(result.form, fallbackClient, fallbackAnswer))
+            }
+        }
+        return ReadResult(error = lastError?.takeIf { it.kind == RequestFailure.CANCELLED }
+            ?: verification ?: lastError ?: RequestError(RequestFailure.UNSUPPORTED, "no_playable_source"))
+    }
     return ReadResult(PlayerLoad(result.form, result.client, answer))
 }

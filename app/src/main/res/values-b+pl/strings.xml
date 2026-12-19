@@ -738,4 +738,8 @@
     <string name="preferred_subtitle_language">Default subtitle language</string>
     <string name="ui_code_copied">Code copied</string>
     <string name="ui_fill_code">Fill code</string>
+    <string name="player_members_only">Ten film jest dostępny tylko dla wspierających kanał</string>
+    <string name="player_premiere_upcoming">Ta premiera jeszcze się nie rozpoczęła</string>
+    <string name="badge_members_only">Tylko dla wspierających</string>
+    <string name="badge_premiere">Premiera</string>
 </resources>

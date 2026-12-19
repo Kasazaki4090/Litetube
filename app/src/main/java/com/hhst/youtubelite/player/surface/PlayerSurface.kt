@@ -544,14 +544,16 @@ fun PlayerSurface(
                         )
                     }
 
-                    if (state.notice != null && !state.locked && !pip) {
-                        Text(
-                            text = stringResource(R.string.player_payment_required),
-                            color = Color.White,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(24.dp)
-                                .testTag("player-access-notice"),
-                        )
+                    state.notice?.let { notice ->
+                        if (!state.locked && !pip) {
+                            Text(
+                                text = stringResource(notice.stringRes()),
+                                color = Color.White,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(24.dp)
+                                    .testTag("player-access-notice"),
+                            )
+                        }
                     }
 
                     if (state.error != null && !state.locked && !pip) {

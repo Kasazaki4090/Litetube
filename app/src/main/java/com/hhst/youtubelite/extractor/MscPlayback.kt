@@ -119,9 +119,10 @@ class MscPlayback(
             // Catalog reads may probe one other client; startup never waits for it.
             if (context.catalog && !answer.live && stream.namedAudioTracks() < 2) {
                 val alternate = when (value.client) {
+                    PlayerClient.TV_TIZEN -> PlayerClient.TV_DOWNGRADED
                     PlayerClient.TV -> PlayerClient.TV_TIZEN
                     PlayerClient.VISIONOS -> PlayerClient.WEB_SAFARI
-                    else -> PlayerClient.TV
+                    else -> PlayerClient.TV_TIZEN
                 }
                 val supplement = session.load(videoId, request, preference, fresh = false,
                     excluded = PlayerClient.entries.filter { it != alternate }.toSet(), includeMuxedFloor = false,
@@ -330,18 +331,37 @@ class MscPlayback(
 class PlaybackResolutionException(val error: RequestError, val diagnostics: PlaybackResolutionDiagnostics? = null) :
     IOException("${error.kind.name}:${error.code}") {
     /** Evaluated only after the normal client queue failed, including authorized fallbacks. */
-    val paymentRequired: Boolean get() {
+    val accessRestriction: com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction? get() {
         val attempts = diagnostics?.attempts.orEmpty()
         if (error.kind != RequestFailure.UNSUPPORTED || attempts.any {
                 it.status == "OK" || it.error?.kind == RequestFailure.AUTH || it.error?.status in listOf(401, 403)
-            }) return false
-        val paid = attempts.filter { it.restriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.PAYMENT_REQUIRED }
+            }) return null
+        if (attempts.any { it.restriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.UPCOMING_PREMIERE }) {
+            return com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.UPCOMING_PREMIERE
+        }
         val login = attempts.filter { it.restriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.LOGIN_REQUIRED }
+        if (login.any { it.authenticated }) return null
+        val members = attempts.filter { it.restriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.MEMBERS_ONLY }
+        if (members.any { it.authenticated } || (members.isNotEmpty() && login.isEmpty())) {
+            return com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.MEMBERS_ONLY
+        }
+        val paid = attempts.filter { it.restriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.PAYMENT_REQUIRED }
         // An authenticated denial can establish payment even when an anonymous
         // client requested age/sign-in verification. A real auth failure cannot.
-        return login.none { it.authenticated } &&
-            (paid.any { it.authenticated } || (paid.isNotEmpty() && login.isEmpty()))
+        if (paid.any { it.authenticated } || (paid.isNotEmpty() && login.isEmpty())) {
+            return com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.PAYMENT_REQUIRED
+        }
+        return null
     }
+
+    val paymentRequired: Boolean get() =
+        accessRestriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.PAYMENT_REQUIRED
+
+    val membersOnly: Boolean get() =
+        accessRestriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.MEMBERS_ONLY
+
+    val upcomingPremiere: Boolean get() =
+        accessRestriction == com.liskovsoft.youtubeapi.videoinfo.V2.PlayerAccessRestriction.UPCOMING_PREMIERE
 }
 
 data class PlaybackResolutionDiagnostics(val accountState: String, val configurationSource: String,

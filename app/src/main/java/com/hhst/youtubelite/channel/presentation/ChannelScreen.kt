@@ -554,11 +554,8 @@ private fun ChannelVideoRow(
             .appDescription(R.string.a11y_title_duration, video.title, video.duration)
             .testTag("channel-thumb-${video.id}")) {
             VideoArtwork(video.id, video.artwork, Modifier.fillMaxSize())
-            if (video.duration.isNotBlank() || video.live) Box(Modifier.align(Alignment.BottomEnd).padding(ChannelLayout.DurationBadgeInset.dp)
-                .background(if (video.live) DesignTokens.Red else Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 4.dp, vertical = 1.dp)) {
-                AppText(if (video.live) "LIVE" else video.duration, size = 12, line = 18, weight = FontWeight.Medium, color = Color.White, maxLines = 1)
-            }
+            MembersOnlyThumbnailBadge(video.membersOnly, inset = ChannelLayout.DurationBadgeInset.dp)
+            ThumbnailStatusBadge(video.duration, video.live, video.premiere, inset = ChannelLayout.DurationBadgeInset.dp, darkAlpha = 0.6f, line = 18)
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f).padding(top = 14.dp)

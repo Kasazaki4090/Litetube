@@ -49,4 +49,24 @@ class PlaybackAccessNoticeTest {
             RequestError(RequestFailure.HTTP, "http_403", status = 403), 1)).paymentRequired)
         assertFalse(result(attempts + attempts.first().copy(authenticated = true)).paymentRequired)
     }
+
+    @Test fun membersOnlyAndUpcomingPremiereNoticesAreDistinguishedFromPayment() {
+        val members = denied(RequestFailure.UNSUPPORTED, PlayerAccessRestriction.MEMBERS_ONLY)
+        assertEquals(PlayerAccessRestriction.MEMBERS_ONLY, members.accessRestriction)
+        assertTrue(members.membersOnly)
+        assertFalse(members.paymentRequired)
+        assertFalse(members.upcomingPremiere)
+        assertEquals(com.hhst.youtubelite.R.string.player_members_only, PlaybackNotice.MEMBERS_ONLY.stringRes())
+        assertEquals("members_only", PlaybackNotice.MEMBERS_ONLY.diagnosticReason())
+        assertTrue(PlayerViewModel.loadSettledFor(PlaybackSnapshot(videoId = "i80A7ayOn4Y", notice = PlaybackNotice.MEMBERS_ONLY), "i80A7ayOn4Y"))
+
+        val premiere = denied(RequestFailure.UNSUPPORTED, PlayerAccessRestriction.UPCOMING_PREMIERE)
+        assertEquals(PlayerAccessRestriction.UPCOMING_PREMIERE, premiere.accessRestriction)
+        assertTrue(premiere.upcomingPremiere)
+        assertFalse(premiere.paymentRequired)
+        assertFalse(premiere.membersOnly)
+        assertEquals(com.hhst.youtubelite.R.string.player_premiere_upcoming, PlaybackNotice.UPCOMING_PREMIERE.stringRes())
+        assertEquals("upcoming_premiere", PlaybackNotice.UPCOMING_PREMIERE.diagnosticReason())
+        assertTrue(PlayerViewModel.loadSettledFor(PlaybackSnapshot(videoId = "premiere001", notice = PlaybackNotice.UPCOMING_PREMIERE), "premiere001"))
+    }
 }

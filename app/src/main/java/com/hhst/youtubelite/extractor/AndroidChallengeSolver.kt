@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** EJS 0.8.0 with compiled solver retention; cache keys include full variant URL and source hash. */
+/** EJS 0.9.0 with compiled solver retention; cache keys include full variant URL and source hash. */
 class AndroidChallengeSolver(
     context: Context,
     private val timers: WebViewTimerOccupancy,
@@ -80,6 +80,7 @@ class AndroidChallengeSolver(
             SignatureSolver.Solutions(signatures.associateWith { values.getValue("$key:s:$it") }, throttles.associateWith { values.getValue("$key:n:$it") })
         } catch (failure: Throwable) {
             release()
+            context.diagnostics.event("js", "EJS", "solve-failed:${failure.message ?: failure.javaClass.simpleName}", (System.nanoTime() - start) / 1_000_000, 0)
             throw if (failure is IOException) failure else IOException("EJS_FAILURE", failure)
         } finally { if (lowRam) release() }
     }
@@ -121,7 +122,7 @@ class AndroidChallengeSolver(
                 }
             }
         }.digest().hexString().also { source.hash = it }
-        return YoutubeSessionProvider.digest("$playerUrl:$hash:ejs-0.8.0-export1")
+        return YoutubeSessionProvider.digest("$playerUrl:$hash:ejs-0.9.0-export1")
     }
 
     private fun compile(key: String, source: PlayerSource, execution: ExtractionContext, allowFallback: Boolean) {
@@ -144,8 +145,12 @@ class AndroidChallengeSolver(
                 }
             }
         }
-        val libraries = app.assets.open("ejs/yt.solver.lib.min.js").bufferedReader().use { it.readText() } +
-            "\nObject.assign(globalThis,lib);\n" + app.assets.open("ejs/yt.solver.core.js").bufferedReader().use { it.readText() }
+        val libraries =
+            "if(typeof structuredClone!=='function'){globalThis.structuredClone=function(v){return JSON.parse(JSON.stringify(v));};}\n" +
+            app.assets.open("ejs/yt.solver.lib.min.js").bufferedReader().use { it.readText() } +
+            "\nglobalThis.require=function(m){var b=globalThis.lib&&globalThis.lib.lib||globalThis.lib;" +
+            "if(b&&m in b)return b[m];throw new Error('Missing module: '+m);};\n" +
+            app.assets.open("ejs/yt.solver.core.js").bufferedReader().use { it.readText() }
         runtime!!.evaluate(libraries + "\n'loaded'", 10_000, execution)
         val prepared = File(directory, "$key.prepared")
         if (prepared.isFile) {

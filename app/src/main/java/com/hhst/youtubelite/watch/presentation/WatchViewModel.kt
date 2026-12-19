@@ -752,6 +752,8 @@ class WatchViewModel(
                         age = video.age.ifBlank { previous?.age.orEmpty().ifBlank { known?.age.orEmpty() } },
                         avatar = video.avatar?.takeIf { it.isNotBlank() }
                             ?: previous?.avatar?.takeIf { it.isNotBlank() } ?: known?.avatar?.takeIf { it.isNotBlank() },
+                        membersOnly = video.membersOnly || previous?.membersOnly == true || known?.membersOnly == true,
+                        premiere = video.premiere || (!video.live && (previous?.premiere == true || known?.premiere == true)),
                     )
                     state.copy(content = WatchContent.Ready(page.copy(video = filled)))
                 }

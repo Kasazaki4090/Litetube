@@ -738,4 +738,8 @@
     <string name="preferred_subtitle_language">Default subtitle language</string>
     <string name="ui_code_copied">Code copied</string>
     <string name="ui_fill_code">Fill code</string>
+    <string name="player_members_only">Deze video is alleen voor kanaalleden</string>
+    <string name="player_premiere_upcoming">Deze première is nog niet begonnen</string>
+    <string name="badge_members_only">Alleen voor leden</string>
+    <string name="badge_premiere">Première</string>
 </resources>

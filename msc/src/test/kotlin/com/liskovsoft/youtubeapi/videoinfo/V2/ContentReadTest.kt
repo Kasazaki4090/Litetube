@@ -48,4 +48,40 @@ class ContentReadTest {
         assertEquals("PLlist", item.id)
         assertEquals("PLlist", item.playlistId)
     }
+
+    @Test fun readsMembersOnlyAndPremiereBadgesWithoutConflation() {
+        val body = """{"contents":[
+            {"videoRenderer":{"videoId":"mem1","title":{"simpleText":"Members Video"},"badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_MEMBERS_ONLY","label":"Members only"}}],"lengthText":{"simpleText":"12:34"}}},
+            {"lockupViewModel":{"contentId":"mem2","metadata":{"lockupMetadataViewModel":{"title":{"content":"Lockup Members"},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"badgeViewModel":{"badgeStyle":"BADGE_MEMBERS_ONLY","badgeText":"仅限会员"}}]}]}}}},"rendererContext":{"commandContext":{"onTap":{"innertubeCommand":{"watchEndpoint":{"videoId":"mem2"}}}}}}},
+            {"videoRenderer":{"videoId":"pre1","title":{"simpleText":"Upcoming Premiere"},"upcomingEventData":{"startTime":"1800000000"},"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"UPCOMING","text":{"simpleText":"UPCOMING"}}}],"badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_LIVE_NOW","label":"PREMIERE"}}]}},
+            {"videoRenderer":{"videoId":"pre2","title":{"simpleText":"Members Premiere"},"upcomingEventData":{"startTime":"1800000000"},"badges":[{"metadataBadgeRenderer":{"icon":{"iconType":"SPONSORSHIP_STAR"},"label":"仅限频道会员"}},{"metadataBadgeRenderer":{"label":"首播"}}]}},
+            {"videoRenderer":{"videoId":"live1","title":{"simpleText":"Active Live"},"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"LIVE","text":{"simpleText":"LIVE"}}}]}}
+        ]}"""
+        val items = searchPage(body).items.associateBy { it.id }
+
+        val mem1 = items.getValue("mem1")
+        assertTrue(mem1.membersOnly)
+        assertFalse(mem1.premiere)
+        assertFalse(mem1.live)
+
+        val mem2 = items.getValue("mem2")
+        assertTrue(mem2.membersOnly)
+        assertFalse(mem2.premiere)
+        assertFalse(mem2.live)
+
+        val pre1 = items.getValue("pre1")
+        assertTrue(pre1.premiere)
+        assertFalse(pre1.live)
+        assertFalse(pre1.membersOnly)
+
+        val pre2 = items.getValue("pre2")
+        assertTrue(pre2.premiere)
+        assertTrue(pre2.membersOnly)
+        assertFalse(pre2.live)
+
+        val live1 = items.getValue("live1")
+        assertTrue(live1.live)
+        assertFalse(live1.premiere)
+        assertFalse(live1.membersOnly)
+    }
 }

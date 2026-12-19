@@ -47,6 +47,7 @@ import com.hhst.youtubelite.ui.design.Artwork
 import com.hhst.youtubelite.ui.design.DesignTokens
 import com.hhst.youtubelite.ui.design.MenuBottomSheet
 import com.hhst.youtubelite.ui.design.MenuSheetItem
+import com.hhst.youtubelite.ui.design.MembersOnlyThumbnailBadge
 
 @Composable
 fun ChannelShortsTab(
@@ -273,7 +274,16 @@ private fun LiveCard(video: ChannelLiveVideo, tile: Boolean, onAction: (ChannelA
 private fun LiveThumbnail(video: ChannelLiveVideo, modifier: Modifier) {
     Box(modifier.clip(RoundedCornerShape(8.dp))) {
         Artwork(video.artwork, Modifier.matchParentSize())
-        if (video.liveNow) {
+        MembersOnlyThumbnailBadge(video.membersOnly, inset = 4.dp)
+        if (video.premiere) {
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(8.dp)
+                    .background(DesignTokens.Red, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                AppText(stringResource(R.string.badge_premiere), size = 12, line = 16, weight = FontWeight.Medium, color = Color.White)
+            }
+        } else if (video.liveNow) {
             Box(
                 Modifier.align(Alignment.BottomStart).padding(8.dp)
                     .background(DesignTokens.Red, RoundedCornerShape(3.dp))
@@ -281,7 +291,7 @@ private fun LiveThumbnail(video: ChannelLiveVideo, modifier: Modifier) {
             ) {
                 AppText(stringResource(R.string.player_live), size = 12, line = 16, weight = FontWeight.Medium, color = Color.White)
             }
-        } else {
+        } else if (video.duration.isNotBlank()) {
             Box(
                 Modifier.align(Alignment.BottomEnd).padding(4.dp)
                     .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(2.dp))

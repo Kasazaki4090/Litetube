@@ -400,6 +400,10 @@
     <string name="unsubscribe_title">要取消订阅此频道吗？</string>
     <string name="unsubscribe_message">此频道的视频将不再出现在你的订阅中。</string>
     <string name="player_payment_required">此视频需要付费观看。</string>
+    <string name="player_members_only">此视频仅限频道会员观看。</string>
+    <string name="player_premiere_upcoming">首播尚未开始。</string>
+    <string name="badge_members_only">会员专享</string>
+    <string name="badge_premiere">首播</string>
     <string name="player_verification_required">YouTube 要求验证当前网络或会话。请稍后重试；如持续出现，请检查网络或代理，并确认账号登录状态。</string>
     <string name="dearrow">DeArrow</string>
     <string name="dearrow_replace_titles">替换视频标题</string>

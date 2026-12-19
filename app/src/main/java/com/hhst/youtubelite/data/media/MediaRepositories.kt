@@ -109,19 +109,20 @@ internal fun CoreWatchPage.toAppWatchPage(id: String, details: PlayerDetails?, g
         description.present() ?: details?.description.orEmpty(), details?.live == true,
         rating = when (rating) { "LIKE" -> VideoRating.Like; "DISLIKE" -> VideoRating.Dislike; else -> VideoRating.None },
         subscribed = subscribed == true, avatar = authorThumbnail.orEmpty(), commentsStatus = WatchCommentsStatus.Loading,
-        tracking = details?.tracking, chatKey = chatKey, sessionGeneration = generation),
+        tracking = details?.tracking, chatKey = chatKey, sessionGeneration = generation,
+        premiere = details?.upcoming == true),
         related.filter { it.kind == "video" }.map { it.watchRelated(generation.takeIf { feedbackAllowed }) }, nextKey)
 
 }
 
 private fun MediaItem.watchRelated(generation: Long? = null) = WatchRelated(id, title.orEmpty(), author.orEmpty(),
     channelId.orEmpty(), viewCount.orEmpty(), published.orEmpty(), duration.orEmpty(), thumbnail.orEmpty(),
-    if (live) "LIVE" else null, progressPercent?.div(100f), authorThumbnail.orEmpty(),
+    if (live && !premiere) "LIVE" else null, progressPercent?.div(100f), authorThumbnail.orEmpty(),
     notInterestedToken = notInterestedToken().takeIf { generation != null },
     dontRecommendToken = dontRecommendToken().takeIf { generation != null }, feedbackGeneration = generation,
     menuEndpoint = menuEndpoint?.takeIf { generation != null }?.let {
         com.hhst.youtubelite.home.domain.FeedMenuEndpoint(it.panelId, it.params)
-    })
+    }, live = live, membersOnly = membersOnly, premiere = premiere)
 
 class MediaPlaylistRepository(private val client: MediaClient, private val local: LocalLibraryStore? = null) : PlaylistRepository {
     // First page only: painting requires just the head, so the page paints immediately and
@@ -258,7 +259,7 @@ class MediaChannelRepository(private val client: MediaClient, private val posts:
     private suspend fun livePage(channelId: String, opened: AppChannelPage?): ChannelLivePage {
         val (items, nextKey) = tabPage(channelId, "Live", opened)
         val videos = items.filter { it.kind == "video" }.mapIndexed { index, it ->
-            ChannelLiveVideo(it.id, it.title.orEmpty(), it.viewCount.orEmpty(), it.published.orEmpty(), it.duration.orEmpty(), it.thumbnail.orEmpty(), it.live, index, viewMagnitude(it.viewCount))
+            ChannelLiveVideo(it.id, it.title.orEmpty(), it.viewCount.orEmpty(), it.published.orEmpty(), it.duration.orEmpty(), it.thumbnail.orEmpty(), it.live, index, viewMagnitude(it.viewCount), it.membersOnly, it.premiere)
         }
         return ChannelLivePage(videos.filter { it.liveNow }, videos.filterNot { it.liveNow }, nextKey)
     }
@@ -266,7 +267,7 @@ class MediaChannelRepository(private val client: MediaClient, private val posts:
         val resolved = resolveChannel(channelId, context, http)
         val page = loadChannel(resolved, context, continuation = cursor, http = http).requireValue()
         val videos = page.page.items.filter { it.kind == "video" }.mapIndexed { index, it ->
-            ChannelLiveVideo(it.id, it.title.orEmpty(), it.viewCount.orEmpty(), it.published.orEmpty(), it.duration.orEmpty(), it.thumbnail.orEmpty(), it.live, index, viewMagnitude(it.viewCount))
+            ChannelLiveVideo(it.id, it.title.orEmpty(), it.viewCount.orEmpty(), it.published.orEmpty(), it.duration.orEmpty(), it.thumbnail.orEmpty(), it.live, index, viewMagnitude(it.viewCount), it.membersOnly, it.premiere)
         }
         ChannelLivePage(videos.filter { it.liveNow }, videos.filterNot { it.liveNow }, page.page.nextKey)
     }
@@ -308,7 +309,7 @@ internal fun resolveChannel(id: String, context: RequestContext, http: HttpClien
     com.liskovsoft.youtubeapi.videoinfo.V2.resolveChannelId(id, context, http).requireValue()
 
 private fun MediaItem.channelVideo() = ChannelVideo(id, title.orEmpty(), viewCount.orEmpty(), published.orEmpty(),
-    duration.orEmpty(), thumbnail.orEmpty(), live)
+    duration.orEmpty(), thumbnail.orEmpty(), live, membersOnly, premiere)
 
 internal fun viewMagnitude(label: String?): Long {
     val match = Regex("([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*([KMB]?)", RegexOption.IGNORE_CASE).find(label.orEmpty()) ?: return 0

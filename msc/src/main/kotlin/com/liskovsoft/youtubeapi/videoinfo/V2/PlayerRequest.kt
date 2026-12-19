@@ -121,11 +121,18 @@ fun playerQuery(
     }
     val user = if (client == PlayerClient.TV || client == PlayerClient.TV_TIZEN || client == PlayerClient.TV_DOWNGRADED)
         ""","user":{"enableSafetyMode":false,"lockedSafetyMode":false}""" else ""
+    val thirdParty = if (client == PlayerClient.WEB_EMBED)
+        ""","thirdParty":{"embedUrl":"https://www.reddit.com/"}""" else ""
     val playbackFields = if (tizen) ""","html5Preference":"HTML5_PREF_WANTS","lactMilliseconds":60000,"isInlinePlaybackNoAd":true""" else ""
     val capabilities = if (tizen) ""","devicePlaybackCapabilities":{"supportsVp9Encoding":true,"supportXhr":false}""" else ""
-    val playback = if (signatureTimestamp == null) "" else
-        """"playbackContext":{"contentPlaybackContext":{"signatureTimestamp":$signatureTimestamp$playbackFields}$capabilities},"""
-    val body = """{"context":{"client":{"clientName":"${spec.name}","clientVersion":"${spec.version}","hl":"en","gl":"US"$device}$user},${playback}"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}"""
+    val playback = when {
+        signatureTimestamp != null ->
+            """"playbackContext":{"contentPlaybackContext":{"signatureTimestamp":$signatureTimestamp$playbackFields}$capabilities},"""
+        tizen ->
+            """"playbackContext":{"contentPlaybackContext":{"html5Preference":"HTML5_PREF_WANTS","lactMilliseconds":60000,"isInlinePlaybackNoAd":true}$capabilities},"""
+        else -> ""
+    }
+    val body = """{"context":{"client":{"clientName":"${spec.name}","clientVersion":"${spec.version}","hl":"en","gl":"US"$device}$user$thirdParty},${playback}"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}"""
     return PlayerQuery(PLAYER_URL, headers, body)
 }
 

@@ -738,4 +738,8 @@
     <string name="preferred_subtitle_language">Default subtitle language</string>
     <string name="ui_code_copied">Code copied</string>
     <string name="ui_fill_code">Fill code</string>
+    <string name="player_members_only">이 동영상은 채널 회원 전용입니다</string>
+    <string name="player_premiere_upcoming">이 최초 공개는 아직 시작되지 않았습니다</string>
+    <string name="badge_members_only">회원 전용</string>
+    <string name="badge_premiere">최초 공개</string>
 </resources>

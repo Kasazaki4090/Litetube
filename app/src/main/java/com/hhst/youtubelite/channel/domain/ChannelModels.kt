@@ -34,6 +34,8 @@ data class ChannelVideo(
     val artwork: String,
     val live: Boolean = false,
     val homeShelf: Boolean = false,
+    val membersOnly: Boolean = false,
+    val premiere: Boolean = false,
 )
 
 data class ChannelPage(
@@ -78,6 +80,8 @@ data class ChannelLiveVideo(
     val liveNow: Boolean = false,
     val order: Int = 0,
     val popularity: Long = 0,
+    val membersOnly: Boolean = false,
+    val premiere: Boolean = false,
 )
 
 data class ChannelLivePage(

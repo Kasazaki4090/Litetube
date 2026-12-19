@@ -32,8 +32,8 @@ android {
         applicationId = "takeru94.litetube"
         minSdk = 24
         targetSdk = 36
-        versionCode = 421
-        versionName = "4.2.1"
+        versionCode = 422
+        versionName = "4.2.2"
         buildConfigField("String", "DIAGNOSTIC_BUILD_ID", "\"$diagnosticBuildId\"")
         buildConfigField("String", "DIAGNOSTIC_DEPENDENCIES", "\"Media3=${libs.versions.media3.get()};OkHttp=${libs.versions.okhttp.get()};kotlinx-serialization=${libs.versions.kotlinxSerialization.get()};UPnPCast=${libs.versions.upnpcast.get()};MSC=${libs.versions.msc.get()}\"")
         testInstrumentationRunner = "com.hhst.youtubelite.ContentTestRunner"

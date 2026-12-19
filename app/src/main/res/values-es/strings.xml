@@ -738,4 +738,8 @@
     <string name="preferred_subtitle_language">Default subtitle language</string>
     <string name="ui_code_copied">Code copied</string>
     <string name="ui_fill_code">Fill code</string>
+    <string name="player_members_only">Este video es exclusivo para miembros del canal</string>
+    <string name="player_premiere_upcoming">Este estreno aún no ha comenzado</string>
+    <string name="badge_members_only">Solo para miembros</string>
+    <string name="badge_premiere">Estreno</string>
 </resources>

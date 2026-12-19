@@ -55,7 +55,9 @@ data class PlayerAnswer @JvmOverloads constructor(
     val expiresAtMs: Long? = null,
     val mediaWaitMs: Long = 0,
     val mediaAvailableAtMs: Long = 0,
-    val sabrFormats: List<PlayerFormat> = emptyList()
+    val sabrFormats: List<PlayerFormat> = emptyList(),
+    val offerId: String? = null,
+    val upcoming: Boolean = false
 )
 
 data class PlayerFormat @JvmOverloads constructor(

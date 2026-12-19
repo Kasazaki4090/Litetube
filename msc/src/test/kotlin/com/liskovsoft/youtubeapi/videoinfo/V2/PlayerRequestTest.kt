@@ -32,6 +32,7 @@ class PlayerRequestTest {
         assertTrue(embed.headers["User-Agent"]!!.contains("Version/15.5 Safari"))
         assertEquals("visitor-1", embed.headers["X-Goog-Visitor-Id"])
         assertTrue(embed.body.contains("\"clientName\":\"WEB_EMBEDDED_PLAYER\""))
+        assertTrue(embed.body.contains("\"thirdParty\":{\"embedUrl\":\"https://www.reddit.com/\"}"))
 
         val safari = playerQuery(PlayerClient.WEB_SAFARI, "abcdefghijk", "")
         assertEquals("1", safari.headers["X-Youtube-Client-Name"])

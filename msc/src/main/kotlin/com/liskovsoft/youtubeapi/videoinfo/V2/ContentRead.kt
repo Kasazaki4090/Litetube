@@ -59,6 +59,9 @@ internal fun contentItems(root: Json): List<MediaItem> {
             authorThumbnail = first.authorThumbnail?.takeIf(String::isNotBlank) ?: item.authorThumbnail,
             viewCount = first.viewCount?.takeIf(String::isNotBlank) ?: item.viewCount,
             published = first.published?.takeIf(String::isNotBlank) ?: item.published,
+            live = first.live || item.live,
+            membersOnly = first.membersOnly || item.membersOnly,
+            premiere = first.premiere || item.premiere,
         )
     }
     return unique.values.toList()
@@ -129,6 +132,44 @@ private fun contentItem(type: String, item: Json.Obj): MediaItem? {
         ?: item.path("contentImage", "collectionThumbnailViewModel", "primaryThumbnail", "thumbnailViewModel")
     val badges = image?.objects("thumbnailBadgeViewModel").orEmpty().ifEmpty { item.objects("thumbnailBadgeViewModel") }
     val timeOverlays = item.objects("thumbnailOverlayTimeStatusRenderer")
+    val badgeViewModels = item.objects("badgeViewModel")
+    val metadataBadges = item.objects("metadataBadgeRenderer")
+    val membersOnly = badgeViewModels.any {
+        it.text("badgeStyle")?.contains("MEMBERS_ONLY", ignoreCase = true) == true ||
+            it.text("iconName").equals("SPONSORSHIP_STAR", ignoreCase = true)
+    } || metadataBadges.any {
+        it.text("style")?.contains("MEMBERS_ONLY", ignoreCase = true) == true ||
+            it.obj("icon")?.text("iconType").equals("SPONSORSHIP_STAR", ignoreCase = true)
+    }
+    val upcomingOverlay = timeOverlays.any { it.text("style").equals("UPCOMING", ignoreCase = true) } ||
+        badges.any {
+            val style = it.text("badgeStyle").orEmpty()
+            val text = it.text("text").orEmpty()
+            style.contains("UPCOMING", ignoreCase = true) ||
+                style.contains("PREMIERE", ignoreCase = true) ||
+                text.equals("PREMIERE", ignoreCase = true) ||
+                text.equals("UPCOMING", ignoreCase = true) ||
+                text == "首播" || text == "即将上映" || text == "即將上映"
+        }
+    val premiereBadge = badgeViewModels.any {
+        val style = it.text("badgeStyle").orEmpty()
+        val text = it.text("badgeText").orEmpty()
+        style.contains("PREMIERE", ignoreCase = true) ||
+            text.equals("PREMIERE", ignoreCase = true) ||
+            text == "首播"
+    } || metadataBadges.any {
+        val style = it.text("style").orEmpty()
+        val label = it.text("label").orEmpty()
+        style.contains("PREMIERE", ignoreCase = true) ||
+            label.equals("PREMIERE", ignoreCase = true) ||
+            label == "首播"
+    }
+    val upcoming = item.obj("upcomingEventData") != null || upcomingOverlay
+    val liveBadge = badges.any { it.text("badgeStyle")?.contains("LIVE", ignoreCase = true) == true } ||
+        timeOverlays.any { it.text("style").equals("LIVE", ignoreCase = true) } ||
+        metadataBadges.any { it.text("style")?.contains("LIVE_NOW", ignoreCase = true) == true }
+    val live = liveBadge && !upcoming
+    val premiere = upcoming || premiereBadge
     val duration = badges.firstNotNullOfOrNull { it.text("text")?.takeIf(contentDuration::matches) }
         ?: timeOverlays.firstNotNullOfOrNull { overlay ->
             overlay.contentText("text")?.takeIf { contentDuration.matches(it) || overlay.text("style") == "LIVE" }
@@ -147,7 +188,7 @@ private fun contentItem(type: String, item: Json.Obj): MediaItem? {
         item.text("channelId") ?: item.objects("browseEndpoint").mapNotNull { it.text("browseId") }.firstOrNull { it.startsWith("UC") },
         item.text("playlistId") ?: watch?.text("playlistId"), browse?.text("params"),
         actionEndpoint(command), pageActions(item), watch?.long("startTimeSeconds"), progress?.coerceIn(0, 100),
-        badges.any { it.text("badgeStyle")?.contains("LIVE") == true } || timeOverlays.any { it.text("style") == "LIVE" },
+        live,
         watch?.text("playerParams"),
         item.thumbnail("channelThumbnail")
             ?: item.objects("channelThumbnailWithLinkRenderer").firstNotNullOfOrNull { it.thumbnail("thumbnail") }
@@ -167,7 +208,9 @@ private fun contentItem(type: String, item: Json.Obj): MediaItem? {
             val tag = panel.path("identifier")?.text("tag")
             val params = panel.path("globalConfiguration")?.text("params")
             if (tag.isNullOrBlank() || params.isNullOrBlank()) null else MenuEndpoint(tag, params)
-        } else null)
+        } else null,
+        membersOnly = membersOnly,
+        premiere = premiere)
 }
 
 internal fun pageGroups(root: Json): List<MediaGroup> {

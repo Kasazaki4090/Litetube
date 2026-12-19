@@ -23,7 +23,8 @@ internal fun MediaItem.feedVideo() = FeedItem.Video(id, title.orEmpty(), author.
     avatar = authorThumbnail?.takeIf(String::isNotBlank),
     notInterestedToken = notInterestedToken(),
     dontRecommendToken = dontRecommendToken(),
-    menuEndpoint = menuEndpoint?.let { FeedMenuEndpoint(it.panelId, it.params) }, short = kind == "short")
+    menuEndpoint = menuEndpoint?.let { FeedMenuEndpoint(it.panelId, it.params) }, short = kind == "short",
+    membersOnly = membersOnly, premiere = premiere)
 
 internal fun MediaItem.notInterestedToken(): String? =
     actions.firstOrNull { it.kind == MenuActionKind.NotInterested }?.kindToken
@@ -312,11 +313,12 @@ private fun com.liskovsoft.youtubeapi.videoinfo.V2.SearchPage.toSearchPage(query
     // cannot even be attempted from a stale card.
     val signedIn = context.signedIn
     fun MediaItem.result() = SearchResult(id, title.orEmpty(), author.orEmpty(), channelId.orEmpty(), viewCount.orEmpty(), published.orEmpty(),
-        duration.orEmpty(), thumbnail.orEmpty(), if (live) "LIVE" else null, progressPercent?.div(100f), avatar = authorThumbnail?.takeIf(String::isNotBlank),
+        duration.orEmpty(), thumbnail.orEmpty(), if (live && !premiere) "LIVE" else null, progressPercent?.div(100f), avatar = authorThumbnail?.takeIf(String::isNotBlank),
         notInterestedToken = notInterestedToken()?.takeIf { signedIn },
         dontRecommendToken = dontRecommendToken()?.takeIf { signedIn },
         menuEndpoint = menuEndpoint?.takeIf { signedIn }?.let { FeedMenuEndpoint(it.panelId, it.params) },
-        feedbackGeneration = context.generation.takeIf { signedIn })
+        feedbackGeneration = context.generation.takeIf { signedIn },
+        live = live, membersOnly = membersOnly, premiere = premiere)
     return SearchPage(query, items.filter { it.kind == "video" }.map { it.result() },
         items.filter { it.kind == "playlist" }.map(MediaItem::playlistSummary),
         items.filter { it.kind == "channel" }.map { SearchChannel(it.id, it.title.orEmpty(), "", "", it.thumbnail.orEmpty()) },

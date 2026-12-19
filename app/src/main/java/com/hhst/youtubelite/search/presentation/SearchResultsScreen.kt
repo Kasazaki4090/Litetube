@@ -439,16 +439,13 @@ private fun ResultThumbnail(
         }
         .appDescription(R.string.a11y_title_duration, result.title, result.duration)) {
         VideoArtwork(result.id, result.artwork, Modifier.fillMaxSize())
+        MembersOnlyThumbnailBadge(result.membersOnly, inset = badgeInset)
         result.progress?.let { progress ->
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0xFF909090))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(DesignTokens.Red))
             }
         }
-        if (result.duration.isNotBlank()) Box(Modifier.align(Alignment.BottomEnd).padding(badgeInset).testTag("search-badge-${result.id}")
-            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp, vertical = 1.dp), contentAlignment = Alignment.Center) {
-            AppText(result.duration, size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
-        }
+        ThumbnailStatusBadge(result.duration, result.live, result.premiere, inset = badgeInset, darkAlpha = 0.6f, line = 18, badgeTag = "search-badge-${result.id}")
     }
 }
 

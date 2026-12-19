@@ -58,6 +58,8 @@ import com.hhst.youtubelite.ui.design.serverShelfTitle
 import com.hhst.youtubelite.ui.design.DesignTokens
 import com.hhst.youtubelite.ui.design.VerificationCard
 import com.hhst.youtubelite.ui.design.appDescription
+import com.hhst.youtubelite.ui.design.MembersOnlyThumbnailBadge
+import com.hhst.youtubelite.ui.design.ThumbnailStatusBadge
 import androidx.compose.ui.res.stringResource
 import com.hhst.youtubelite.R
 import com.hhst.youtubelite.dearrow.rememberDeArrowTitle
@@ -330,7 +332,11 @@ private fun ExplorePlaylistCard(playlist: com.hhst.youtubelite.playlist.domain.P
 
 @Composable
 private fun ExploreVideoCard(item: FeedItem.Video, compact: Boolean, onAction: (ExploreAction) -> Unit) {
-    val badge = if (item.live) "LIVE" else item.duration
+    val badge = when {
+        item.premiere -> stringResource(R.string.badge_premiere)
+        item.live -> stringResource(R.string.player_live)
+        else -> item.duration
+    }
     Column(Modifier.fillMaxWidth().testTag("explore-item-${item.id}")) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(if (compact) 0.dp else 12.dp))
             .clickable(role = Role.Button) {
@@ -339,13 +345,8 @@ private fun ExploreVideoCard(item: FeedItem.Video, compact: Boolean, onAction: (
             }
             .semantics { contentDescription = listOf(item.title, badge).filter(String::isNotBlank).joinToString(", ") }) {
             VideoArtwork(item.id, item.artwork, Modifier.fillMaxSize())
-            if (badge.isNotBlank()) {
-                Box(Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                    .background(if (item.live) DesignTokens.Red else Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp, vertical = 1.dp)) {
-                    AppText(badge, size = 12, line = 16, weight = FontWeight.Medium, color = Color.White)
-                }
-            }
+            MembersOnlyThumbnailBadge(item.membersOnly)
+            ThumbnailStatusBadge(item.duration, item.live, item.premiere)
         }
         Row(Modifier.padding(start = if (compact) 12.dp else 0.dp, top = 8.dp, end = if (compact) 12.dp else 16.dp), verticalAlignment = Alignment.Top) {
             // The author avatar, never the video still; a blank channel id goes nowhere.

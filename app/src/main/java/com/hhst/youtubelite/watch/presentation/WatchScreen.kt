@@ -321,10 +321,21 @@ private fun WatchProvisionalHeader(known: WatchProvisional) {
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth().heightIn(min = 18.dp).testTag("watch-meta"),
                     verticalAlignment = Alignment.CenterVertically) {
-                    if (known.live) {
+                    if (known.premiere) {
+                        Box(Modifier.padding(end = 8.dp).background(DesignTokens.Red, RoundedCornerShape(2.dp))
+                            .padding(horizontal = 4.dp).testTag("watch-premiere-badge")) {
+                            AppText(stringResource(R.string.badge_premiere), size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
+                        }
+                    } else if (known.live) {
                         Box(Modifier.padding(end = 8.dp).background(DesignTokens.Red, RoundedCornerShape(2.dp))
                             .padding(horizontal = 4.dp)) {
                             AppText(stringResource(R.string.player_live), size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
+                        }
+                    }
+                    if (known.membersOnly) {
+                        Box(Modifier.padding(end = 8.dp).background(MembersOnlyBadgeBg, RoundedCornerShape(2.dp))
+                            .padding(horizontal = 4.dp).testTag("watch-members-only-badge")) {
+                            AppText(stringResource(R.string.badge_members_only), size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
                         }
                     }
                     if (known.views.isNotBlank()) AppText(known.views, Modifier.padding(end = 8.dp), size = 12, line = 18, color = DesignTokens.Secondary)
@@ -489,9 +500,18 @@ private fun WatchMetaRow(video: WatchVideo, state: WatchUiState, onAction: (Watc
         Modifier.fillMaxWidth().heightIn(min = 18.dp).horizontalScroll(rememberScrollState()).testTag("watch-meta"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (video.live) {
+        if (video.premiere) {
+            Box(Modifier.padding(end = 8.dp).background(DesignTokens.Red, RoundedCornerShape(2.dp)).padding(horizontal = 4.dp).testTag("watch-premiere-badge")) {
+                AppText(stringResource(R.string.badge_premiere), size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
+            }
+        } else if (video.live) {
             Box(Modifier.padding(end = 8.dp).background(DesignTokens.Red, RoundedCornerShape(2.dp)).padding(horizontal = 4.dp).testTag("watch-live-badge")) {
                 AppText(stringResource(R.string.player_live), size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
+            }
+        }
+        if (video.membersOnly) {
+            Box(Modifier.padding(end = 8.dp).background(MembersOnlyBadgeBg, RoundedCornerShape(2.dp)).padding(horizontal = 4.dp).testTag("watch-members-only-badge")) {
+                AppText(stringResource(R.string.badge_members_only), size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
             }
         }
         if (video.handle.isNotBlank()) AppText(video.handle, Modifier.padding(end = 8.dp), size = 12, line = 18, weight = FontWeight.Medium)
@@ -900,19 +920,13 @@ private fun RelatedThumb(
             .testTag("watch-thumb-${item.id}"),
     ) {
         VideoArtwork(item.id, item.artwork, Modifier.fillMaxSize())
+        MembersOnlyThumbnailBadge(item.membersOnly)
         item.progress?.let { progress ->
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0xFF909090))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(DesignTokens.Red))
             }
         }
-        Box(
-            Modifier.align(Alignment.BottomEnd).padding(8.dp).testTag("watch-badge-${item.id}")
-                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 4.dp, vertical = 1.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            AppText(item.duration, size = 12, line = 18, weight = FontWeight.Medium, color = Color.White)
-        }
+        ThumbnailStatusBadge(item.duration, item.live, item.premiere, darkAlpha = 0.6f, line = 18, badgeTag = "watch-badge-${item.id}")
     }
 }
 

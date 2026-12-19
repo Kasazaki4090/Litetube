@@ -39,6 +39,8 @@ sealed interface FeedItem {
         @kotlinx.serialization.Transient val feedbackGeneration: Long? = null,
         @kotlinx.serialization.Transient val menuEndpoint: FeedMenuEndpoint? = null,
         val short: Boolean = false,
+        val membersOnly: Boolean = false,
+        val premiere: Boolean = false,
     ) : FeedItem
     data class Mix(override val id: String, val title: String, val authors: String, val artwork: String, val palette: ThumbnailPalette) : FeedItem
     data class Playlist(val summary: com.hhst.youtubelite.playlist.domain.PlaylistSummary) : FeedItem {
@@ -61,6 +63,9 @@ fun FeedItem.Video.withMissingDisplayFrom(other: FeedItem.Video): FeedItem.Video
     duration = duration.ifBlank { other.duration }, channelId = channelId.ifBlank { other.channelId },
     age = age?.takeIf(String::isNotBlank) ?: other.age?.takeIf(String::isNotBlank),
     avatar = avatar?.takeIf(String::isNotBlank) ?: other.avatar?.takeIf(String::isNotBlank),
+    live = live || other.live,
+    membersOnly = membersOnly || other.membersOnly,
+    premiere = premiere || other.premiere,
 )
 
 data class FeedMenuEndpoint(val panelId: String, val params: String) {

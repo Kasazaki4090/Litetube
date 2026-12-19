@@ -52,35 +52,36 @@ class PlayerClientQueues(private val vodFirst: PlayerClient? = null) {
 
     companion object {
         fun defaultOrder(key: ClientQueueKey): List<PlayerClient> = when (key.form) {
-            // Upstream FormatInfoWrapper order: TV and TV_TIZEN (TV_SAMSUNG) lead because
-            // they support auth and DASH formats; TV_DOWNGRADED provides non-tcl fallback
-            // before VISIONOS / Web clients. ANDROID_VR stays the terminal emergency pool.
+            // TV_TIZEN (isInlinePlaybackNoAd=true) and TV_DOWNGRADED lead because they
+            // support OAuth and direct adaptive HD formats without SABR stripping or the
+            // 5s pre-roll ad 403 gate that affects TV (Cobalt 22). TV stays near the end
+            // before emergency ANDROID_VR.
             PlaybackForm.VOD -> when (key.signIn) {
                 SignIn.SIGNED_IN -> listOf(
-                    PlayerClient.TV,
                     PlayerClient.TV_TIZEN,
                     PlayerClient.TV_DOWNGRADED,
                     PlayerClient.VISIONOS,
                     PlayerClient.WEB_SAFARI,
                     PlayerClient.WEB,
                     PlayerClient.WEB_EMBED,
+                    PlayerClient.TV,
                     PlayerClient.ANDROID_VR
                 )
                 else -> listOf(
-                    PlayerClient.TV,
                     PlayerClient.TV_TIZEN,
                     PlayerClient.TV_DOWNGRADED,
                     PlayerClient.VISIONOS,
                     PlayerClient.WEB,
                     PlayerClient.WEB_EMBED,
                     PlayerClient.WEB_SAFARI,
+                    PlayerClient.TV,
                     PlayerClient.ANDROID_VR
                 )
             }
             PlaybackForm.LIVE -> when (key.signIn) {
                 SignIn.SIGNED_OUT -> listOf(
-                    PlayerClient.TV,
                     PlayerClient.TV_TIZEN,
+                    PlayerClient.TV,
                     PlayerClient.WEB,
                     PlayerClient.WEB_SAFARI,
                     PlayerClient.VISIONOS,
@@ -89,8 +90,8 @@ class PlayerClientQueues(private val vodFirst: PlayerClient? = null) {
                     PlayerClient.ANDROID_VR
                 )
                 SignIn.SIGNED_IN -> listOf(
-                    PlayerClient.TV,
                     PlayerClient.TV_TIZEN,
+                    PlayerClient.TV,
                     PlayerClient.WEB,
                     PlayerClient.WEB_SAFARI,
                     PlayerClient.TV_DOWNGRADED,

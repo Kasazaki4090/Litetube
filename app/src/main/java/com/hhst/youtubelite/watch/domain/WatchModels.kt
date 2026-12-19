@@ -29,6 +29,8 @@ data class WatchVideo(
     val sessionGeneration: Long? = null,
     /** A failed discovery read can be retried; it does not mean the host disabled chat. */
     val chatLookupFailed: Boolean = false,
+    val membersOnly: Boolean = false,
+    val premiere: Boolean = false,
 )
 
 data class WatchComment(val author: String, val text: String, val artwork: String)
@@ -50,6 +52,9 @@ data class WatchRelated(
     val dontRecommendToken: String? = null,
     val feedbackGeneration: Long? = null,
     val menuEndpoint: com.hhst.youtubelite.home.domain.FeedMenuEndpoint? = null,
+    val live: Boolean = false,
+    val membersOnly: Boolean = false,
+    val premiere: Boolean = false,
 )
 
 data class WatchPage(val video: WatchVideo, val related: List<WatchRelated>, val nextKey: String? = null)

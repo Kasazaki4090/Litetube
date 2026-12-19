@@ -490,6 +490,10 @@
     <string name="unsubscribe_title">Unsubscribe from this channel?</string>
     <string name="unsubscribe_message">Videos from this channel will no longer appear in your subscriptions.</string>
     <string name="player_payment_required">This video requires payment to watch.</string>
+    <string name="player_members_only">This video is for channel members only.</string>
+    <string name="player_premiere_upcoming">This premiere hasn\'t started yet.</string>
+    <string name="badge_members_only">Members only</string>
+    <string name="badge_premiere">Premiere</string>
     <string name="player_verification_required">YouTube requires verification for the current network or session. Please try again later. If this continues, check your network or proxy and account sign-in status.</string>
     <string name="action_expand_miniplayer">Expand mini player</string>
     <string name="ui_switch_account">Switch account</string>

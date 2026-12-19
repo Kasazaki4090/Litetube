@@ -392,6 +392,10 @@
     <string name="home_popular_sports">體育熱門</string>
     <string name="home_top_news">焦點新聞</string>
     <string name="player_payment_required">此影片需要付費觀看。</string>
+    <string name="player_members_only">此影片僅限頻道會員觀看。</string>
+    <string name="player_premiere_upcoming">首播尚未開始。</string>
+    <string name="badge_members_only">會員專屬</string>
+    <string name="badge_premiere">首播</string>
     <string name="dearrow">DeArrow</string>
     <string name="dearrow_replace_titles">替換影片標題</string>
     <string name="dearrow_titles_summary">使用社群提交的標題而不是原始標題。聯絡第三方DeArrow服務；品牌查詢僅發送視訊 ID 的 SHA-256 雜湊前綴。</string>

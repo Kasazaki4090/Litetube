@@ -395,6 +395,10 @@
     <string name="unsubscribe_title">要取消訂閱此頻道嗎？</string>
     <string name="unsubscribe_message">此頻道的影片將不再出現在你的訂閱中。</string>
     <string name="player_payment_required">這部影片需要付費觀看。</string>
+    <string name="player_members_only">這部影片僅限頻道會員觀看。</string>
+    <string name="player_premiere_upcoming">首播尚未開始。</string>
+    <string name="badge_members_only">會員專屬</string>
+    <string name="badge_premiere">首播</string>
     <string name="dearrow">DeArrow</string>
     <string name="dearrow_replace_titles">替換影片標題</string>
     <string name="dearrow_titles_summary">使用社群提交的標題而不是原始標題。聯絡第三方DeArrow服務；品牌查詢僅發送視訊 ID 的 SHA-256 雜湊前綴。</string>
